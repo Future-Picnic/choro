@@ -507,7 +507,7 @@ impl CenterArea {
                 return;
             }
         }
-        let effort = if provider == AgentKind::OpenCode || (provider == AgentKind::Codex && record.external_model_id.is_some()) {
+        let effort = if provider == AgentKind::OpenCode || (matches!(provider, AgentKind::Codex | AgentKind::Gemini) && record.external_model_id.is_some()) {
             let supported = AgentEffort::supported_variants(&record.external_model_variants);
             if supported.is_empty() || supported.contains(&effort) {
                 effort
@@ -524,7 +524,9 @@ impl CenterArea {
         });
         if !provider_changed {
             self.agent_chats.update(cx, |chats, cx| {
-                if provider == AgentKind::Codex && record.external_model_id.is_some() {
+                if provider == AgentKind::Gemini {
+                    chats.update_gemini_model(agent_id, record.external_model_id.clone(), cx);
+                } else if provider == AgentKind::Codex && record.external_model_id.is_some() {
                     let dynamic = crate::state::codex::CodexModel {
                         id: record.model_cli_value().unwrap().to_string(),
                         name: record.external_model_label.clone().unwrap_or_else(|| record.model_cli_value().unwrap().to_string()),

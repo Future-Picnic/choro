@@ -137,6 +137,41 @@ impl CenterArea {
         }
     }
 
+    fn select_gemini_model(&mut self, target: &ComposerModelPickerTarget, model: Option<&crate::state::model_catalog::GeminiModel>, cx: &mut Context<Self>) {
+        let id = model.map(|model| model.id.clone());
+        let label = model.map(|model| model.name.clone());
+        match target {
+            ComposerModelPickerTarget::NewAgent => {
+                if let Some(composer) = &mut self.new_agent_composer {
+                    composer.expert_snapshot = None;
+                    composer.provider = AgentKind::Gemini;
+                    composer.model = AgentModel::GeminiDefault;
+                    composer.external_model_id = id;
+                    composer.external_model_label = label;
+                    composer.external_model_variants.clear();
+                    composer.error = None;
+                }
+            }
+            ComposerModelPickerTarget::AgentChat { surface, agent_id, .. } => {
+                if let Some((project, _)) = self.active_project(cx) {
+                    if let Some(id) = self.terminals.read(cx).agent_record_terminal(project, *agent_id) {
+                        self.terminals.update(cx, |terminals, cx| terminals.close(id, cx));
+                    }
+                }
+                match surface {
+                    AgentChatSurface::Document { project, relative_doc_path } => {
+                        let changed = self.doc_assistants.read(cx).record_for(*project, relative_doc_path).is_some_and(|record| record.provider != AgentKind::Gemini);
+                        let chats = self.agent_chats.read(cx);
+                        if changed && (chats.has_backend(*agent_id) || chats.session(*agent_id).is_some_and(|session| session.chat_session_id.is_some() || session.cli_session_id.is_some() || !session.messages.is_empty())) { return; }
+                        self.doc_assistants.update(cx, |records, cx| records.update_gemini_model(*project, relative_doc_path, id.clone(), label, cx));
+                    }
+                    _ => self.agents.update(cx, |records, cx| records.update_gemini_model(*agent_id, id.clone(), label, cx)),
+                }
+                self.agent_chats.update(cx, |chats, cx| chats.update_gemini_model(*agent_id, id, cx));
+            }
+        }
+    }
+
     pub(super) fn persist_codex_selection(&mut self, agent_id: Uuid, model: &CodexModel, effort: AgentEffort, cx: &mut Context<Self>) {
         self.agents.update(cx, |records, cx| records.update_codex_model(agent_id, Some(model), effort, cx));
         let record = self.doc_assistants.read(cx).records().iter().find(|record| record.chat_agent_id == agent_id).cloned();
@@ -243,11 +278,16 @@ impl CenterArea {
                     || matches!(row, ComposerModelRow::BuiltIn(_, model) if model.cli_value().is_some_and(|id| id.replace('-', " ").contains(&normalized_query)))
                     || matches!(row, ComposerModelRow::OpenCode(model) if model.id.to_lowercase().contains(&query))
                     || matches!(row, ComposerModelRow::Codex(model) if model.id.to_lowercase().contains(&query))
+                    || matches!(row, ComposerModelRow::Gemini(model) if model.id.to_lowercase().contains(&query))
             });
         }
 
         let open_code_catalog = self.open_code_catalog(cx);
         let codex_catalog = self.codex_catalog(cx);
+        let gemini_status = {
+            let workspace = self.workspace.read(cx);
+            workspace.model_catalog.status(AgentKind::Gemini, &workspace.model_catalog_path())
+        };
         let open_code_empty_message = match open_code_catalog.state {
             OpenCodeCatalogState::Loading => "Reading models from OpenCode…".to_string(),
             OpenCodeCatalogState::NotInstalled => {
@@ -400,7 +440,7 @@ impl CenterArea {
                                     "composer-opencode-model-refresh",
                                     cx,
                                 )
-                                .tooltip("Refresh models from Codex and OpenCode")
+                                .tooltip("Refresh models from Codex, Gemini, and OpenCode")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.refresh_open_code_models(true, cx);
@@ -411,6 +451,11 @@ impl CenterArea {
                         panel.child(div().px_2().text_size(crate::ui::design::text_ui()).text_color(crate::ui::design::t3(cx))
                             .child(if codex_catalog.loading { "Checking Codex models…".to_string() }
                                 else { codex_catalog.error.clone().unwrap_or_default() }))
+                    })
+                    .when(filter == Some(AgentKind::Gemini), |panel| {
+                        panel.children(gemini_status.clone().map(|status| div().px_2()
+                            .text_size(crate::ui::design::text_ui())
+                            .text_color(crate::ui::design::t3(cx)).child(status)))
                     })
                     .child(
                         v_flex()
@@ -453,22 +498,8 @@ impl CenterArea {
                                     let show_provider = previous_provider.as_deref()
                                         != Some(provider_label.as_str());
                                     *previous_provider = Some(provider_label.clone());
-                                    let selected = match &row {
-                                        ComposerModelRow::BuiltIn(kind, model) => {
-                                            current_provider == *kind && *model == current && current_external_id.is_none()
-                                        }
-                                        ComposerModelRow::Codex(model) => current_provider == AgentKind::Codex && (current_external_id.as_deref() == Some(model.id.as_str()) || (current_external_id.is_none() && current.cli_value() == Some(model.id.as_str()))),
-                                        ComposerModelRow::OpenCode(model) => {
-                                            current_provider == AgentKind::OpenCode
-                                                && current_external_id.as_deref()
-                                                    == Some(model.id.as_str())
-                                        }
-                                    };
-                                    let row_provider = match &row {
-                                        ComposerModelRow::BuiltIn(kind, _) => *kind,
-                                        ComposerModelRow::Codex(_) => AgentKind::Codex,
-                                        ComposerModelRow::OpenCode(_) => AgentKind::OpenCode,
-                                    };
+                                    let selected = row.matches(current_provider, current, current_external_id.as_deref());
+                                    let row_provider = row.provider();
                                     let disabled =
                                         provider_switch_locked && row_provider != current_provider;
                                     let favorite_key = row.favorite_key();
@@ -532,7 +563,7 @@ impl CenterArea {
                                                                     .truncate()
                                                                     .text_size(crate::ui::design::text_ui())
                                                                     .text_color(crate::ui::design::t1(cx))
-                                                                    .child(row.label().to_string()),
+                                                                    .child(row.menu_label()),
                                                             )
                                                             .when(is_free, |row| row.child(
                                                                 div()
@@ -566,6 +597,18 @@ impl CenterArea {
                                                                 return;
                                                             }
                                                             match &click_row {
+                                                                ComposerModelRow::Gemini(model) => {
+                                                                    this.select_gemini_model(&click_target, Some(model), cx);
+                                                                    this.composer_model_expanded = false;
+                                                                    cx.notify();
+                                                                    return;
+                                                                }
+                                                                ComposerModelRow::BuiltIn(AgentKind::Gemini, AgentModel::GeminiDefault) => {
+                                                                    this.select_gemini_model(&click_target, None, cx);
+                                                                    this.composer_model_expanded = false;
+                                                                    cx.notify();
+                                                                    return;
+                                                                }
                                                                 ComposerModelRow::Codex(model) => {
                                                                     this.select_codex_model(&click_target, Some(model), current_effort, cx);
                                                                     this.composer_model_expanded = false;
@@ -586,7 +629,7 @@ impl CenterArea {
                                                                         this.new_agent_composer.as_mut()
                                                                     {
                                                                         match &click_row {
-                                                                            ComposerModelRow::Codex(_) => unreachable!(),
+                                                                            ComposerModelRow::Codex(_) | ComposerModelRow::Gemini(_) => unreachable!(),
                                                                             ComposerModelRow::BuiltIn(
                                                                                 kind,
                                                                                 model,
@@ -649,7 +692,7 @@ impl CenterArea {
                                                                     agent_id,
                                                                     ..
                                                                 } => match &click_row {
-                                                                    ComposerModelRow::Codex(_) => unreachable!(),
+                                                                    ComposerModelRow::Codex(_) | ComposerModelRow::Gemini(_) => unreachable!(),
                                                                     ComposerModelRow::BuiltIn(
                                                                         provider,
                                                                         model,

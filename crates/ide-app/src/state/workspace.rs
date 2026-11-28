@@ -469,9 +469,7 @@ impl Workspace {
         model: ide_core::model_favorites::ModelFavorite,
         cx: &mut Context<Self>,
     ) {
-        if model
-            == ide_core::model_favorites::ModelFavorite::BuiltIn(ide_core::AgentModel::CodexDefault)
-        {
+        if matches!(model, ide_core::model_favorites::ModelFavorite::BuiltIn(ide_core::AgentModel::CodexDefault | ide_core::AgentModel::GeminiDefault)) {
             return;
         }
         if self.hidden_models.contains(&model) {

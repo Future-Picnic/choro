@@ -165,15 +165,28 @@ pub(super) fn configure_codex(command: &mut Command, codex: &Path, agent: &Agent
     let output = ide_core::process::output_with_timeout(check.args(["features", "list"]).env("PATH", path_env).current_dir(agent.runtime_path()), Duration::from_secs(10))?;
     anyhow::ensure!(output.status.success(), "Could not verify Codex review restrictions; update Codex and retry");
     let feature_output = String::from_utf8_lossy(&output.stdout);
-    validate_codex_studio_features(&feature_output)?;
-    for restriction in restrictions.iter().filter(|r| r.starts_with("features.") && r.ends_with("=false")) {
-        let name = restriction.trim_start_matches("features.").trim_end_matches("=false");
-        if let Some(line) = feature_output.lines().find(|line| line.split_whitespace().next() == Some(name)) {
-            anyhow::ensure!(line.split_whitespace().last() == Some("false"), "Codex review could not disable {name}");
-        }
-    }
+    validate_codex_review_features(&feature_output)?;
     for name in configured_codex_mcp_names(codex, agent.runtime_path(), path_env)? {
         command.args(["-c", &format!("mcp_servers.{name}.enabled=false")]);
+    }
+    Ok(())
+}
+
+fn validate_codex_review_features(feature_output: &str) -> anyhow::Result<()> {
+    validate_codex_studio_features(feature_output)?;
+    for restriction in CODEX_RESTRICTIONS.iter().filter(|r| r.starts_with("features.") && r.ends_with("=false")) {
+        let name = restriction.trim_start_matches("features.").trim_end_matches("=false");
+        if let Some(line) = feature_output.lines().find(|line| line.split_whitespace().next() == Some(name)) {
+            // Codex 0.170 lists this retired switch as "removed true" even
+            // with the explicit false override. Older, active switches must
+            // still acknowledge the override.
+            if name == "realtime_conversation"
+                && line.split_whitespace().eq([name, "removed", "true"])
+            {
+                continue;
+            }
+            anyhow::ensure!(line.split_whitespace().last() == Some("false"), "Codex review could not disable {name}");
+        }
     }
     Ok(())
 }
@@ -299,6 +312,16 @@ fn parse_jsonc(text: &str) -> anyhow::Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn codex_review_accepts_only_the_retired_realtime_switch_as_enabled() {
+        let validate = |line| validate_codex_review_features(&format!(
+            "shell_tool stable false\nmulti_agent stable false\n{line}"
+        ));
+        assert!(validate("realtime_conversation removed true").is_ok());
+        assert!(validate("realtime_conversation experimental false").is_ok());
+        assert!(validate("realtime_conversation under development true").is_err());
+        assert!(validate("browser_use removed true").is_err());
+    }
     #[test]
     #[ignore = "Sends a tiny synthetic frozen change to the existing provider accounts; requires built Choro MCP"]
     fn installed_provider_reviews_account_a_frozen_change() {

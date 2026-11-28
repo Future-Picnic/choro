@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Audio trimmer comparison</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto 1fr; font: 15px system-ui; color: #202328; background: #fafafa }
+nav { display: flex; align-items: center; gap: 4px; padding: 5px 10px; border-bottom: 1px solid #ccc }
+button { font: inherit; color: inherit; border: 0; border-radius: 4px; background: transparent; padding: 6px 12px; cursor: pointer }
+button[aria-pressed=true] { background: #25282d; color: white }
+iframe { border: 0; width: 100%; height: 100%; min-height: 0 }
+</style>
+<nav aria-label="Choose a variation"></nav>
+<iframe title="Audio trimmer"></iframe>
+<script>
+const nav = document.querySelector('nav');
+const frame = document.querySelector('iframe');
+for (const id of 'abcdef') {
+  const button = document.createElement('button');
+  button.textContent = id.toUpperCase();
+  button.setAttribute('aria-label', 'Variation ' + button.textContent);
+  button.onclick = () => {
+    for (const item of nav.children) item.setAttribute('aria-pressed', String(item === button));
+    frame.src = id + '/index.html';
+  };
+  nav.append(button);
+}
+nav.firstElementChild.click();
+</script>
+</html>

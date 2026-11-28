@@ -34,10 +34,10 @@ impl SettingsView {
                             if choices.is_empty() { menu = menu.item(PopupMenuItem::label("No models reported. Refresh to retry.")); }
                             for (_, choice, key) in choices {
                                 let visible = !hidden.contains(&key);
-                                let automatic = matches!(choice, crate::state::model_catalog::ModelChoice::BuiltIn(AgentKind::Codex, AgentModel::CodexDefault));
+                                let automatic = matches!(choice, crate::state::model_catalog::ModelChoice::BuiltIn(AgentKind::Codex, AgentModel::CodexDefault) | crate::state::model_catalog::ModelChoice::BuiltIn(AgentKind::Gemini, AgentModel::GeminiDefault));
                                 let target = manage_workspace.clone();
                                 menu = menu.item(crate::ui::model_favorites::model_menu_item(
-                                    choice.label().to_string(), key.clone(), visible, manage_workspace.clone(), cx)
+                                    choice.menu_label(), key.clone(), visible, manage_workspace.clone(), cx)
                                     .disabled(automatic)
                                     .on_click(move |_, _, cx| target.update(cx, |state, cx| state.toggle_model_visibility(key.clone(), cx))));
                             }
@@ -48,6 +48,8 @@ impl SettingsView {
                     .on_click(move |_, _, cx| workspace.update(cx, |state, cx| state.refresh_model_catalog(true, cx)))))
             .children(statuses.into_iter().map(|status| div().text_size(crate::ui::design::text_ui())
                 .text_color(crate::ui::design::t3(cx)).child(status)))
+            .child(div().text_size(crate::ui::design::text_ui()).text_color(crate::ui::design::t3(cx))
+                .child("Google models marked ‘Access unverified’ are published models that this connection has not reported. Google controls access through your plan and sign-in."))
             .into_any_element()
     }
 
@@ -350,7 +352,7 @@ impl SettingsView {
                 .collect::<Vec<_>>();
             let default_effort_controls = if default_effort_buttons.is_empty() {
                 div().text_size(crate::ui::design::text_ui()).text_color(crate::ui::design::t3(cx))
-                    .child(if agent_defaults.model == AgentModel::CodexDefault && agent_defaults.external_model_id.is_none() {
+                    .child(if matches!(agent_defaults.model, AgentModel::CodexDefault | AgentModel::GeminiDefault) && agent_defaults.external_model_id.is_none() {
                         "Automatic uses the provider’s recommended model and reasoning."
                     } else {
                         "Reasoning options will appear when this model is available."

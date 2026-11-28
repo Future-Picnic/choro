@@ -329,7 +329,7 @@ fn run_streamed_generation_with_images(
             anyhow::anyhow!("failed to create an isolated generation directory: {error}")
         })?;
     let working_directory = sandbox.path();
-    let model = generation_agent.model_cli_value().or_else(|| (generation_agent.provider == AgentKind::Codex).then_some("")).ok_or_else(|| {
+    let model = generation_agent.model_cli_value().or_else(|| matches!(generation_agent.provider, AgentKind::Codex | AgentKind::Gemini).then_some("")).ok_or_else(|| {
         anyhow::anyhow!(
             "No model is configured for {} generation",
             generation_agent.provider.label()
@@ -409,7 +409,7 @@ pub(crate) fn run_quick_ask_generation_with_images(
             .expect("general Quick Ask sandbox must exist")
             .path()
     });
-    let model = generation_agent.model_cli_value().or_else(|| (generation_agent.provider == AgentKind::Codex).then_some("")).ok_or_else(|| {
+    let model = generation_agent.model_cli_value().or_else(|| matches!(generation_agent.provider, AgentKind::Codex | AgentKind::Gemini).then_some("")).ok_or_else(|| {
         anyhow::anyhow!(
             "No model is configured for Quick Ask with {}",
             generation_agent.provider.label()
@@ -1842,12 +1842,7 @@ fn run_gemini_generation(
     timeout: Duration,
     access: GenerationAccess,
 ) -> anyhow::Result<String> {
-    let model = ide_core::AgentModel::models_for(AgentKind::Gemini)
-        .iter()
-        .copied()
-        .find(|model| model.cli_value() == Some(model_id))
-        .ok_or_else(|| anyhow::anyhow!("Unknown Gemini model: {model_id}"))?;
     crate::state::agent_chat::protocol::gemini::one_shot_generation(
-        working_directory, model, prompt, images, timeout, access == GenerationAccess::ToolFree,
+        working_directory, (!model_id.is_empty() && model_id != "auto").then_some(model_id), prompt, images, timeout, access == GenerationAccess::ToolFree,
     )
 }

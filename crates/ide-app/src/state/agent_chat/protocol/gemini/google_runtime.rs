@@ -2,7 +2,7 @@
 use super::*;
 use std::io::Read as _;
 
-const VERSION: &str = "1.2.1";
+const VERSION: &str = "1.5.2";
 
 pub(super) fn profile_root() -> PathBuf {
     AppConfig::config_root().join("data/providers/google")
@@ -31,13 +31,13 @@ fn executable_name() -> &'static str {
 }
 
 fn archive_url() -> anyhow::Result<String> {
-    let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => "macos/agy-acp-server-1.2.1-darwin-arm64.zip",
-        ("macos", "x86_64") => "macos/agy-acp-server-1.2.1-darwin-x86_64.zip",
-        ("linux", "aarch64") => "linux/agy-acp-server-1.2.1-linux-arm64.zip",
-        ("linux", "x86_64") => "linux/agy-acp-server-1.2.1-linux-x86_64.zip",
-        ("windows", "aarch64") => "windows/agy-acp-server-1.2.1-windows-arm64.zip",
-        ("windows", "x86_64") => "windows/agy-acp-server-1.2.1-windows-x86_64.zip",
+    let (directory, platform) = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => ("macos", "darwin-arm64"),
+        ("macos", "x86_64") => ("macos", "darwin-x86_64"),
+        ("linux", "aarch64") => ("linux", "linux-arm64"),
+        ("linux", "x86_64") => ("linux", "linux-x86_64"),
+        ("windows", "aarch64") => ("windows", "windows-arm64"),
+        ("windows", "x86_64") => ("windows", "windows-x86_64"),
         _ => {
             return Err(anyhow!(
                 "Google's Gemini ACP server does not support this platform"
@@ -45,7 +45,7 @@ fn archive_url() -> anyhow::Result<String> {
         }
     };
     Ok(format!(
-        "https://dl.google.com/agy-extensions/releases/{platform}"
+        "https://dl.google.com/agy-extensions/releases/{directory}/agy-acp-server-{VERSION}-{platform}.zip"
     ))
 }
 

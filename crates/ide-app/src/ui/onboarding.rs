@@ -469,7 +469,7 @@ pub fn agent_defaults(project: ProjectId, cx: &App) -> Option<OnboardingAgentDef
     match default_provider_choice(&tour.provider_choices)? {
         OnboardingProviderChoice::Gemini => Some(OnboardingAgentDefaults {
             provider: ide_core::AgentKind::Gemini,
-            model: ide_core::AgentModel::Gemini38FlashMedium,
+            model: ide_core::AgentModel::GeminiDefault,
             effort: ide_core::AgentEffort::Medium,
             external_model_id: None,
             external_model_label: None,

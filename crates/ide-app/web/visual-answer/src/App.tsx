@@ -112,8 +112,8 @@ export function App({ boot }: { boot: Bootstrap }) {
     };
   }, [reporter, snapshot]);
 
-  // Report the content's height so a docked panel can fit it. Only this
-  // document is measured; design frames are sandboxed and never inspected.
+  // Report the content's height so a docked panel can fit it. Design frames
+  // size themselves from their own measured content (see DesignStage).
   const root = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const element = root.current;

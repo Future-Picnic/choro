@@ -146,8 +146,10 @@ describe("visual answer renderer", () => {
     const options = container.querySelectorAll<HTMLElement>("[role=radio]");
     expect(options).toHaveLength(4);
     const frame = container.querySelector("iframe")!;
-    expect(frame.getAttribute("sandbox")).toBe("");
+    // Readable for measuring only: no allow-scripts, and no script-src in its policy.
+    expect(frame.getAttribute("sandbox")).toBe("allow-same-origin");
     expect(frame.getAttribute("srcdoc")).toContain("Content-Security-Policy");
+    expect(frame.getAttribute("srcdoc")).not.toContain("script-src");
     act(() => options[2].click());
     flush();
     expect(options[2].getAttribute("aria-checked")).toBe("true");
@@ -156,34 +158,138 @@ describe("visual answer renderer", () => {
     expect(document.body.dataset.pwned).toBeUndefined();
   });
 
-  it("lays out page comparisons at their natural size and scrolls them without selecting or sending", () => {
+  it("shows pages too small side by side one at a time, full width, and browses them without choosing", () => {
     const pages = {
       ...designDocument,
       options: designDocument.options.slice(0, 2),
       openui_lang: `root = Answer([choices])\nchoices = DesignOptions("page", 2400)`,
     };
     render(boot(pages));
-    const group = container.querySelector<HTMLElement>("[role=radiogroup]")!;
-    // jsdom has no layout: the plan uses its 640px fallback, wide enough for two pages.
-    expect(group.dataset.columns).toBe("2");
+    // jsdom has no layout: the 640px fallback would show two pages at 0.24×.
+    const tabs = () => [...container.querySelectorAll<HTMLElement>("[role=tab]")];
+    expect(tabs().map((tab) => tab.textContent)).toEqual(["Solid", "Outline"]);
+    expect(tabs()[0].getAttribute("aria-selected")).toBe("true");
+    expect(container.querySelectorAll("iframe")).toHaveLength(1);
     const frame = container.querySelector<HTMLIFrameElement>("iframe")!;
     expect(frame.style.width).toBe("1280px");
     expect(frame.style.height).toBe("2400px");
-    expect(frame.getAttribute("srcdoc")).toContain("overflow:hidden");
+    expect(frame.style.transform).toBe(`scale(${(640 - 14) / 1280})`);
+    expect(frame.getAttribute("sandbox")).toBe("allow-same-origin");
+    const srcdoc = frame.getAttribute("srcdoc")!;
+    expect(srcdoc).toContain("overflow:hidden");
+    expect(srcdoc).not.toContain("place-items:center");
+    expect(srcdoc).toContain("default-src 'none'");
     const viewport = container.querySelector<HTMLElement>(".va-stage-viewport")!;
     expect(viewport.style.height).toBe("320px");
     expect(container.querySelector(".va-stage-more")?.textContent).toBe("Scroll for more");
     expect(container.textContent).toContain("expand the answer for a larger view");
+
     const scrolled: number[] = [];
     viewport.scrollBy = ((options: ScrollToOptions) => scrolled.push(options.top ?? 0)) as typeof viewport.scrollBy;
-    const radio = container.querySelector<HTMLElement>("[role=radio]")!;
+    const card = () => container.querySelector<HTMLElement>("[role=tabpanel] [aria-pressed]")!;
     act(() => {
-      radio.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }));
+      card().dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }));
     });
     expect(scrolled).toHaveLength(1);
+    act(() => {
+      card().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(tabs()[1].getAttribute("aria-selected")).toBe("true");
+    expect(card().dataset.option).toBe("outline");
+    act(() => tabs()[0].click());
+    expect(card().dataset.option).toBe("solid");
     flush();
-    expect(radio.getAttribute("aria-checked")).toBe("false");
+    expect(card().getAttribute("aria-pressed")).toBe("false");
     expect(sent.some((m) => m.type === "state")).toBe(false);
+
+    act(() => card().click());
+    flush();
+    expect(sent.filter((m) => m.type === "state").at(-1)).toMatchObject({ state: { selectedOptionId: "solid" } });
+    expect(tabs()[0].textContent).toBe("SolidChosen");
+  });
+
+  it("switches to side by side and to 100% with sideways scrolling", () => {
+    const pages = {
+      ...designDocument,
+      options: designDocument.options.slice(0, 2),
+      openui_lang: `root = Answer([choices])\nchoices = DesignOptions("page")`,
+    };
+    render(boot(pages));
+    const button = (label: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>(".va-segment")].find((b) => b.textContent === label)!;
+    act(() => button("Side by side").click());
+    expect(button("Side by side").getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector<HTMLElement>("[role=radiogroup]")!.dataset.columns).toBe("2");
+    expect(container.querySelectorAll("iframe")).toHaveLength(2);
+    expect(container.querySelector("[role=tab]")).toBeNull();
+
+    act(() => button("100%").click());
+    const frame = container.querySelector<HTMLIFrameElement>("iframe")!;
+    expect(frame.style.transform).toBe("");
+    expect(container.querySelector(".va-stage")!.classList.contains("va-stage-wide")).toBe(true);
+    expect(container.querySelector<HTMLElement>(".va-stage-canvas")!.style.width).toBe("1280px");
+  });
+
+  it("sizes a section to its measured content instead of the agent's hint", () => {
+    const sections = {
+      ...designDocument,
+      options: designDocument.options.slice(0, 2),
+      openui_lang: `root = Answer([choices])\nchoices = DesignOptions("section", 180)`,
+    };
+    render(boot(sections));
+    const frame = container.querySelector<HTMLIFrameElement>("iframe")!;
+    expect(frame.style.height).toBe("180px");
+    const rendered = {
+      readyState: "complete",
+      body: { scrollHeight: 600, getBoundingClientRect: () => ({ bottom: 600 }) },
+      documentElement: { scrollWidth: 1180 },
+      createRange: () => ({ selectNodeContents() {}, getBoundingClientRect: () => ({ bottom: 640, right: 1180 }) }),
+    };
+    Object.defineProperty(frame, "contentDocument", { configurable: true, value: rendered });
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
+    expect(frame.style.height).toBe("640px");
+    // Wider than its 1024px layout: widened and scaled to fit, never clipped.
+    expect(frame.style.width).toBe("1180px");
+    expect(frame.style.transform).toBe(`scale(${(640 - 14) / 1180})`);
+  });
+
+  it("keeps compared controls centered and side by side", () => {
+    render(boot(designDocument));
+    expect(container.querySelector("[role=tab]")).toBeNull();
+    expect(container.querySelector<HTMLElement>("[role=radiogroup]")!.dataset.columns).toBe("2");
+    const frame = container.querySelector<HTMLIFrameElement>("iframe")!;
+    expect(frame.getAttribute("srcdoc")).toContain("place-items:center");
+    expect([...container.querySelectorAll(".va-segment")].map((b) => b.textContent)).toEqual([
+      "Side by side",
+      "One at a time",
+    ]);
+  });
+
+  it("grows a hero sent as a control and shows it one at a time instead of clipping it", () => {
+    const heroes = { ...designDocument, options: designDocument.options.slice(0, 2) };
+    render(boot(heroes));
+    const frame = container.querySelector<HTMLIFrameElement>("iframe")!;
+    expect(frame.style.height).toBe("132px");
+    const rendered = {
+      readyState: "complete",
+      body: { scrollHeight: 132, getBoundingClientRect: () => ({ bottom: 132 }) },
+      documentElement: { scrollWidth: 315 },
+      createRange: () => ({
+        selectNodeContents() {},
+        getBoundingClientRect: () => ({ bottom: 420, right: 315, height: 380 }),
+      }),
+    };
+    Object.defineProperty(frame, "contentDocument", { configurable: true, value: rendered });
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
+    // Far taller than a control slot: one at a time, full width, at its content height.
+    expect(container.querySelectorAll("[role=tab]")).toHaveLength(2);
+    const shown = container.querySelector<HTMLIFrameElement>("iframe")!;
+    expect(shown.style.width).toBe(`${640 - 14}px`);
+    expect(shown.style.height).toBe(`${380 + 32}px`);
   });
 
   it("keeps each preview's scroll through snapshots, remounts, expand and dock", () => {
@@ -205,7 +311,14 @@ describe("visual answer renderer", () => {
         options: designDocument.options.slice(0, 2),
         openui_lang: `root = Answer([choices])\nchoices = DesignOptions("page")`,
       };
+      const sideBySide = () =>
+        act(() =>
+          [...container.querySelectorAll<HTMLButtonElement>(".va-segment")]
+            .find((b) => b.textContent === "Side by side")!
+            .click(),
+        );
       render(boot(pages));
+      sideBySide();
       const viewports = () => [...container.querySelectorAll<HTMLElement>(".va-stage-viewport")];
       // jsdom has no layout: the 640px fallback gives two 315px columns.
       const zoom = Math.floor((640 - 10) / 2 - 14) / 1280;
@@ -231,6 +344,7 @@ describe("visual answer renderer", () => {
       root = createRoot(container);
       sent.length = 0;
       render(boot(pages, { state: { ...reply.state, fields: { ...reply.state.fields, stages: { ...stages, removed: 300, outline: -5 } } } }));
+      sideBySide();
       expect(viewports()[0].scrollTop).toBe(47);
       expect(viewports()[1].scrollTop).toBe(0);
       act(() => window.choroVisual!.snapshot(6));

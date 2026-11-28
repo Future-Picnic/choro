@@ -1,0 +1,771 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cutline — Audio trimmer</title>
+<style>
+  :root {
+    color-scheme: light;
+    --background: #ecebf6;
+    --paper: #fcfbff;
+    --ink: #272151;
+    --muted: #5b5575;
+    --rule: #cec9e0;
+    --indigo: #4b37a4;
+    --plot: #e9e6f6;
+    --selection: #d8cff8;
+    --cut: #aa321b;
+    --playhead: #00684c;
+    font-family: "Avenir Next", "Trebuchet MS", system-ui, sans-serif;
+    color: var(--ink);
+    background: var(--background);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-width: 0; }
+  main { width: min(100% - 56px, 1060px); margin: clamp(24px, 7vh, 90px) auto 36px; }
+  .heading, .source, .transport, .bounds, .actions { display: flex; align-items: center; }
+  .heading { justify-content: space-between; align-items: flex-end; gap: 20px; margin-bottom: 20px; }
+  h1 { margin: 0; font-size: clamp(3.5rem, 9vw, 6.75rem); font-weight: 800; letter-spacing: -.065em; line-height: .89; }
+  .subtitle { margin: 14px 0 0; font-size: 1.05rem; font-weight: 600; color: var(--muted); }
+  button, input { font: inherit; }
+  button {
+    min-height: 44px; border: 1px solid var(--ink); border-radius: 5px; padding: 8px 14px;
+    background: transparent; color: var(--ink); font-weight: 700; cursor: pointer; white-space: nowrap;
+  }
+  button:hover:not(:disabled) { background: var(--background); }
+  button:disabled { cursor: default; opacity: .45; }
+  :focus-visible { outline: 3px solid var(--indigo); outline-offset: 3px; }
+  .editor { background: var(--paper); border: 1px solid var(--rule); border-radius: 10px; }
+  .source { min-height: 76px; gap: 12px; padding: 14px 24px; border-bottom: 1px solid var(--rule); }
+  .source-icon {
+    width: 35px; height: 35px; flex: 0 0 35px; border-radius: 5px; position: relative;
+    color: white; background: var(--ink); display: grid; place-items: center;
+  }
+  .source-icon i { width: 3px; height: 13px; background: currentColor; box-shadow: -6px 0 currentColor, 6px 0 currentColor; transform: skewY(-24deg); }
+  .source-info { flex: 1; min-width: 0; }
+  #sourceName { margin: 0; font-size: 1.03rem; overflow-wrap: anywhere; }
+  #sourceFormat, .drop-hint, .help { color: var(--muted); font-size: .84rem; }
+  #sourceFormat { display: block; margin-top: 3px; }
+  .actions { gap: 12px; }
+  .track { padding: 20px 24px 0; }
+  .ruler { height: 24px; position: relative; margin: 0 14px; color: var(--muted); font: .74rem ui-monospace, monospace; }
+  .ruler span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .ruler span:first-child { transform: none; }
+  .ruler span:last-child { transform: translateX(-100%); }
+  .track-bed { border-radius: 5px; background: var(--plot); padding: 0 14px; }
+  .waveform {
+    position: relative; height: clamp(158px, 27vh, 260px); cursor: crosshair;
+    touch-action: none; user-select: none; --start: 0%; --end: 100%;
+  }
+  .waveform.loading { cursor: progress; }
+  #highlight { position: absolute; inset: 0 calc(100% - var(--end)) 0 var(--start); background: var(--selection); }
+  canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .handle {
+    position: absolute; top: 0; bottom: 0; z-index: 1; width: 2px; background: var(--cut);
+    outline-offset: 5px; cursor: ew-resize; transform: translateX(-50%);
+  }
+  .handle::before { content: ""; position: absolute; inset: 0 -8px; }
+  .handle:focus, .handle:hover { z-index: 2; }
+  .handle span {
+    display: block; position: absolute; background: var(--cut); color: white; font-size: 1.1rem;
+    text-align: center; width: 24px; height: 34px; line-height: 32px; border-radius: 4px;
+  }
+  #inHandle { left: var(--start); }
+  #inHandle span { top: 0; left: -11px; }
+  #outHandle { left: var(--end); }
+  #outHandle span { bottom: 0; left: -11px; }
+  #playhead { position: absolute; z-index: 3; top: 0; bottom: 0; width: 2px; background: var(--playhead); pointer-events: none; }
+  #playhead::before { content: ""; position: absolute; width: 10px; height: 10px; border-radius: 50%; background: inherit; left: -4px; top: -3px; }
+  .help { margin: 10px 0 16px; }
+  .transport { flex-wrap: wrap; gap: 18px 22px; padding: 18px 24px; border-top: 1px solid var(--rule); }
+  #preview { min-width: 108px; }
+  #preview::before { content: "▶"; margin-right: 8px; font-size: .77em; }
+  #preview.playing::before { content: "■"; }
+  .bounds { gap: 14px; }
+  .bounds label, .duration { display: grid; gap: 5px; min-width: 0; }
+  .bounds label > span, .duration span { color: var(--muted); font-size: .78rem; font-weight: 650; }
+  input[type=number], #duration { font: 500 .93rem ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  input[type=number] { width: 100%; min-width: 0; max-width: 106px; height: 37px; padding: 5px 8px; color: var(--ink); background: white; border: 1px solid var(--rule); border-radius: 4px; }
+  #duration { display: flex; align-items: center; min-height: 37px; white-space: nowrap; }
+  #download { margin-left: auto; background: var(--indigo); color: white; border-color: var(--indigo); }
+  #download:hover:not(:disabled) { background: var(--ink); }
+  #status { min-height: 1.5em; margin: 10px 0 0; color: var(--muted); font-size: .9rem; }
+  .drop-active .editor { outline: 3px dashed var(--indigo); outline-offset: 4px; }
+  @media (max-width: 670px) {
+    main { width: calc(100% - 28px); }
+    .source, .track, .transport { padding-right: 14px; padding-left: 14px; }
+    .drop-hint { display: none; }
+    .bounds { order: -1; flex-basis: 100%; display: grid; grid-template-columns: 1fr 1fr 1fr; }
+    input[type=number] { max-width: none; }
+  }
+  @media (max-width: 365px) {
+    .heading { gap: 8px; }
+    h1 { font-size: 3.1rem; }
+    .source-icon { display: none; }
+    .transport { column-gap: 8px; }
+    button { padding-inline: 9px; }
+    #preview { min-width: 0; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header class="heading">
+    <div><h1>Cutline</h1><p class="subtitle">Audio trimmer</p></div>
+    <button id="demo" type="button">Load demo</button>
+  </header>
+  <section class="editor" aria-label="Audio editor" aria-describedby="status">
+    <div class="source">
+      <span class="source-icon" aria-hidden="true"><i></i></span>
+      <div class="source-info">
+        <h2 id="sourceName">Three-tone demo</h2>
+        <span id="sourceFormat"></span>
+      </div>
+      <div class="actions">
+        <span class="drop-hint">Drop audio here or</span>
+        <button id="choose" type="button">Open audio</button>
+        <input id="file" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.opus,.flac,.aif,.aiff,.webm,.aac" hidden>
+      </div>
+    </div>
+    <div class="track">
+      <div id="ruler" class="ruler" aria-hidden="true"></div>
+      <div class="track-bed">
+        <div id="waveform" class="waveform">
+          <div id="highlight"></div>
+          <canvas id="wave" aria-hidden="true"></canvas>
+          <div id="inHandle" class="handle" tabindex="0" role="slider" aria-label="Selection start" aria-describedby="trimHelp"><span aria-hidden="true">‹</span></div>
+          <div id="outHandle" class="handle" tabindex="0" role="slider" aria-label="Selection end" aria-describedby="trimHelp"><span aria-hidden="true">›</span></div>
+          <div id="playhead" hidden></div>
+        </div>
+      </div>
+      <p class="help" id="trimHelp">Drag the orange handles or enter times below.</p>
+    </div>
+    <div class="transport">
+      <button id="preview" type="button">Preview</button>
+      <div class="bounds">
+        <label><span>Start (s)</span><input id="start" type="number" min="0" step="any" inputmode="decimal"></label>
+        <label><span>End (s)</span><input id="end" type="number" min="0" step="any" inputmode="decimal"></label>
+        <div class="duration"><span id="durationLabel">Duration</span><output id="duration" aria-labelledby="durationLabel" for="start end"></output></div>
+      </div>
+      <button id="download" type="button">Download WAV</button>
+    </div>
+  </section>
+  <p id="status" role="status"></p>
+</main>
+<script>
+  "use strict";
+
+  const elements = Object.fromEntries([...document.querySelectorAll("[id]")].map(element => [element.id, element]));
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  const OfflineAudio = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const waveContext = elements.wave.getContext("2d");
+  const bounds = { start: 0, end: 0 };
+  const handles = { start: elements.inHandle, end: elements.outHandle };
+  let audioBuffer, waveformPeaks, fileName, channelMask, audioContext, playing, drag;
+  let loadVersion = 0;
+
+  const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+  const timeFor = frame => frame / audioBuffer.sampleRate;
+  const numberText = seconds => Number(seconds.toFixed(8)).toString();
+  const shortTime = seconds => seconds.toFixed(seconds > 0 && seconds < .001 ? 6 : 3);
+  const aacRates = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+
+  function makeDemo() {
+    const rate = 48000;
+    const demo = new AudioBuffer({ numberOfChannels: 1, length: rate * 6, sampleRate: rate });
+    const samples = demo.getChannelData(0);
+    const tones = [220, 329.63, 523.25];
+    const amplitudes = [.64, .53, .72];
+    tones.forEach((frequency, note) => {
+      for (let frame = 0; frame < 2 * rate; frame++) {
+        const t = frame / rate;
+        const edge = Math.min(1, t / .04, (2 - t) / .1);
+        const swell = .64 + .36 * Math.sin(Math.PI * t / 2) ** 2;
+        const phase = 2 * Math.PI * frequency * t;
+        samples[note * 2 * rate + frame] = amplitudes[note] * edge * swell * (.9 * Math.sin(phase) + .1 * Math.sin(2 * phase));
+      }
+    });
+    return demo;
+  }
+
+  function measurePeaks(buffer) {
+    const count = Math.min(8192, buffer.length);
+    const low = new Float32Array(count);
+    const high = new Float32Array(count);
+    for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+      const samples = buffer.getChannelData(channel);
+      for (let bin = 0; bin < count; bin++) {
+        const end = Math.floor((bin + 1) * samples.length / count);
+        for (let frame = Math.floor(bin * samples.length / count); frame < end; frame++) {
+          const sample = samples[frame];
+          if (sample < low[bin]) low[bin] = sample;
+          if (sample > high[bin]) high[bin] = sample;
+        }
+      }
+    }
+    return { low, high };
+  }
+
+  function drawWave() {
+    if (!audioBuffer) return;
+    const { width, height } = elements.wave.getBoundingClientRect();
+    if (!width || !height) return;
+    const density = window.devicePixelRatio || 1;
+    const pixelWidth = Math.round(width * density);
+    const pixelHeight = Math.round(height * density);
+    if (elements.wave.width !== pixelWidth) elements.wave.width = pixelWidth;
+    if (elements.wave.height !== pixelHeight) elements.wave.height = pixelHeight;
+    const context = waveContext;
+    context.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0);
+    context.clearRect(0, 0, width, height);
+    const divisions = width < 470 ? 4 : 6;
+    context.fillStyle = "#c7bfde";
+    for (let tick = 0; tick <= divisions; tick++) {
+      context.fillRect(Math.min(width - 1, width * tick / divisions), 0, 1, height);
+    }
+    context.fillRect(0, height / 2, width, 1);
+    const count = Math.min(Math.ceil(width / 2.5), waveformPeaks.low.length);
+    const spacing = width / count;
+    const selectedStart = bounds.start / audioBuffer.length;
+    const selectedEnd = bounds.end / audioBuffer.length;
+    for (let column = 0; column < count; column++) {
+      let low = 0;
+      let high = 0;
+      const nextBin = Math.floor((column + 1) * waveformPeaks.low.length / count);
+      for (let bin = Math.floor(column * waveformPeaks.low.length / count); bin < nextBin; bin++) {
+        low = Math.min(low, waveformPeaks.low[bin]);
+        high = Math.max(high, waveformPeaks.high[bin]);
+      }
+      const position = (column + .5) / count;
+      context.fillStyle = position >= selectedStart && position < selectedEnd ? "#4b37a4" : "#8982ad";
+      const scale = height * .43;
+      context.fillRect(column * spacing, height / 2 - clamp(high, 0, 1) * scale, Math.min(2, spacing), Math.max(1, (clamp(high, 0, 1) - clamp(low, -1, 0)) * scale));
+    }
+  }
+
+  function drawRuler() {
+    const divisions = elements.waveform.clientWidth < 470 ? 4 : 6;
+    const marks = Array.from({ length: divisions + 1 }, (_, index) => {
+      const fraction = index / divisions;
+      const mark = document.createElement("span");
+      mark.style.left = fraction * 100 + "%";
+      const seconds = timeFor(audioBuffer.length) * fraction;
+      const rounded = Number(seconds.toFixed(audioBuffer.duration < .01 ? 5 : 2));
+      if (rounded >= 60) {
+        const whole = Math.floor(rounded);
+        mark.textContent = Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
+      } else {
+        mark.textContent = rounded + "s";
+      }
+      return mark;
+    });
+    elements.ruler.replaceChildren(...marks);
+  }
+
+  function syncSelection() {
+    for (const part of ["start", "end"]) {
+      const seconds = timeFor(bounds[part]);
+      const min = part === "start" ? 0 : timeFor(bounds.start + 1);
+      const max = part === "start" ? timeFor(bounds.end - 1) : audioBuffer.duration;
+      elements.waveform.style.setProperty("--" + part, 100 * bounds[part] / audioBuffer.length + "%");
+      elements[part].value = numberText(seconds);
+      handles[part].setAttribute("aria-valuemin", numberText(min));
+      handles[part].setAttribute("aria-valuemax", numberText(max));
+      handles[part].setAttribute("aria-valuenow", numberText(seconds));
+      handles[part].setAttribute("aria-valuetext", shortTime(seconds) + " seconds");
+    }
+    elements.duration.value = shortTime(timeFor(bounds.end - bounds.start)) + " s";
+    drawWave();
+  }
+
+  function changeBoundary(part, frame) {
+    const next = part === "start"
+      ? clamp(frame, 0, bounds.end - 1)
+      : clamp(frame, bounds.start + 1, audioBuffer.length);
+    if (bounds[part] !== next) stopPreview();
+    bounds[part] = next;
+    syncSelection();
+  }
+
+  function showAudio(buffer, name, isDemo = false, mask = 0) {
+    stopPreview();
+    audioBuffer = buffer;
+    waveformPeaks = measurePeaks(buffer);
+    fileName = name;
+    channelMask = mask;
+    bounds.start = isDemo ? Math.round(buffer.sampleRate * .55) : 0;
+    bounds.end = isDemo ? Math.round(buffer.sampleRate * 4.65) : buffer.length;
+    elements.sourceName.textContent = name;
+    const channels = buffer.numberOfChannels;
+    elements.sourceFormat.textContent = (isDemo ? "220, 330, 523 Hz / " : "") +
+      shortTime(buffer.duration) + " s / " + buffer.sampleRate.toLocaleString() + " Hz / " +
+      (channels === 1 ? "Mono" : channels === 2 ? "Stereo" : channels + " channels");
+    drawRuler();
+    syncSelection();
+  }
+
+  function sourceFormat(bytes) {
+    // decodeAudioData resamples to its context's rate, so read the native rate first.
+    const view = new DataView(bytes);
+    const size = view.byteLength;
+    const textAt = (offset, word) => offset >= 0 && offset + word.length <= size &&
+      [...word].every((character, index) => view.getUint8(offset + index) === character.charCodeAt(0));
+    const u8 = offset => view.getUint8(offset);
+    const u16 = (offset, little = false) => view.getUint16(offset, little);
+    const u32 = (offset, little = false) => view.getUint32(offset, little);
+
+    if (textAt(8, "WAVE") && (textAt(0, "RIFF") || textAt(0, "RF64") || textAt(0, "RIFX"))) {
+      const little = !textAt(0, "RIFX");
+      for (let offset = 12; offset + 8 <= size;) {
+        const length = u32(offset + 4, little);
+        if (textAt(offset, "fmt ") && length >= 16 && offset + 24 <= size) {
+          const mask = u16(offset + 8, little) === 65534 && length >= 40 && offset + 48 <= size
+            ? u32(offset + 28, little) : 0;
+          return { rate: u32(offset + 12, little), mask };
+        }
+        offset += 8 + length + length % 2;
+      }
+    }
+    if (textAt(0, "FORM") && (textAt(8, "AIFF") || textAt(8, "AIFC"))) {
+      for (let offset = 12; offset + 8 <= size;) {
+        const length = u32(offset + 4);
+        if (textAt(offset, "COMM") && length >= 18 && offset + 26 <= size) {
+          const exponent = (u16(offset + 16) & 0x7fff) - 16383;
+          const mantissa = u32(offset + 18) / 2 ** 31 + u32(offset + 22) / 2 ** 63;
+          return { rate: Math.round(mantissa * 2 ** exponent) };
+        }
+        offset += 8 + length + length % 2;
+      }
+    }
+    let firstFrame = 0;
+    if (textAt(0, "ID3") && size >= 10) {
+      firstFrame = 10 + (u8(6) << 21) + (u8(7) << 14) + (u8(8) << 7) + u8(9);
+      if (u8(5) & 16) firstFrame += 10;
+    }
+    if (textAt(firstFrame, "fLaC") && firstFrame + 22 <= size && (u8(firstFrame + 4) & 127) === 0) {
+      return { rate: u32(firstFrame + 18) >>> 12 };
+    }
+    if (textAt(0, "OggS") && size >= 27) {
+      for (let page = 0; textAt(page, "OggS") && page + 27 <= size;) {
+        const segments = u8(page + 26);
+        const packet = page + 27 + segments;
+        if (packet > size) break;
+        if (textAt(packet, "OpusHead")) return { rate: 48000 };
+        if (packet + 16 <= size && u8(packet) === 1 && textAt(packet + 1, "vorbis")) {
+          return { rate: u32(packet + 12, true) };
+        }
+        if (packet + 31 <= size && textAt(packet + 1, "FLAC") && textAt(packet + 9, "fLaC")) {
+          return { rate: u32(packet + 27) >>> 12 };
+        }
+        let bodyLength = 0;
+        for (let lace = page + 27; lace < packet; lace++) bodyLength += u8(lace);
+        page = packet + bodyLength;
+      }
+    }
+
+    if (textAt(4, "ftyp") || textAt(4, "moov") || textAt(4, "wide") || textAt(4, "free") || textAt(4, "mdat")) {
+      function findBox(from, to, path, accept = () => true) {
+        for (let offset = from; offset + 8 <= to;) {
+          let length = u32(offset);
+          let header = 8;
+          if (length === 1 && offset + 16 <= to) {
+            length = u32(offset + 8) * 2 ** 32 + u32(offset + 12);
+            header = 16;
+          }
+          if (length === 0) length = to - offset;
+          if (length < header || offset + length > to) break;
+          if (textAt(offset + 4, path[0])) {
+            const start = offset + header;
+            const end = offset + length;
+            if (path.length === 1) {
+              if (accept(start, end)) return { start, end };
+            } else {
+              const nested = findBox(start, end, path.slice(1), accept);
+              if (nested) return nested;
+            }
+          }
+          offset += length;
+        }
+      }
+      function findDescriptor(from, to, type) {
+        for (let offset = from; offset + 2 <= to;) {
+          const tag = u8(offset++);
+          let length = 0;
+          let part;
+          for (let i = 0; i < 4 && offset < to; i++) {
+            part = u8(offset++);
+            length = (length << 7) | (part & 127);
+            if (!(part & 128)) break;
+          }
+          if (part & 128 || offset + length > to) break;
+          if (tag === type) return { start: offset, end: offset + length };
+          offset += length;
+        }
+      }
+      function aacRate(from, to) {
+        const esds = findBox(from, to, ["esds"]);
+        const es = esds && findDescriptor(esds.start + 4, esds.end, 3);
+        if (!es || es.end - es.start < 3) return;
+        const flags = u8(es.start + 2);
+        let offset = es.start + 3 + (flags & 128 ? 2 : 0);
+        if (flags & 64 && offset < es.end) offset += u8(offset) + 1;
+        if (flags & 32) offset += 2;
+        const config = findDescriptor(offset, es.end, 4);
+        if (!config || config.end - config.start < 13) return;
+        const object = u8(config.start);
+        if (object !== 0x40 && (object < 0x66 || object > 0x68)) return;
+        const asc = findDescriptor(config.start + 13, config.end, 5);
+        if (!asc) return;
+        let position = asc.start * 8;
+        function bits(count) {
+          if (position + count > asc.end * 8) return 0;
+          let value = 0;
+          for (let i = 0; i < count; i++, position++) {
+            value = value * 2 + ((u8(Math.floor(position / 8)) >> (7 - position % 8)) & 1);
+          }
+          return value;
+        }
+        function frequency() {
+          const index = bits(4);
+          return index === 15 ? bits(24) : aacRates[index];
+        }
+        const type = bits(5);
+        if (type === 31) bits(6);
+        const rate = frequency();
+        if (type === 5 || type === 29) {
+          bits(4); // Channel configuration precedes the SBR output frequency.
+          return frequency() || rate;
+        }
+        return rate;
+      }
+      const audioEntries = ["mp4a", "alac", "Opus", "fLaC", "ac-3", "ec-3", "lpcm", "sowt", "twos"];
+      let rate;
+      findBox(0, size, ["moov", "trak", "mdia", "minf", "stbl", "stsd"], (start, end) => {
+        for (const codec of audioEntries) {
+          const entry = findBox(start + 8, end, [codec]);
+          if (!entry || entry.end - entry.start < 28) continue;
+          const version = u16(entry.start + 8);
+          const formatRate = Math.round(u32(entry.start + 24) / 65536);
+          const extensions = entry.start + (version === 1 ? 44 : 28);
+          if (codec === "Opus") rate = 48000;
+          else if (version === 2 && entry.end - entry.start >= 40) {
+            rate = Math.round(view.getFloat64(entry.start + 32));
+          } else if (codec === "mp4a") rate = aacRate(extensions, entry.end) || formatRate;
+          else if (codec === "alac") {
+            const config = findBox(extensions, entry.end, ["alac"]);
+            rate = config && config.end - config.start >= 28 ? u32(config.start + 24) : formatRate;
+          } else rate = formatRate;
+          if (rate) return true;
+        }
+        return false;
+      });
+      if (rate) return { rate };
+    }
+
+    if (size >= 4 && u32(0) === 0x1a45dfa3) {
+      function readVint(offset, end, keepMarker) {
+        if (offset >= end) return null;
+        const first = u8(offset);
+        if (!first) return null;
+        let length = 1;
+        for (let bit = 128; !(first & bit); bit >>= 1) length++;
+        if (offset + length > end) return null;
+        let value = keepMarker ? first : first & (255 >> length);
+        for (let i = 1; i < length; i++) value = value * 256 + u8(offset + i);
+        return { length, value, unknown: !keepMarker && value >= 2 ** (7 * length) - 1 };
+      }
+      function findElement(from, to, id) {
+        for (let offset = from; offset < to;) {
+          const identifier = readVint(offset, to, true);
+          if (!identifier) break;
+          const length = readVint(offset + identifier.length, to, false);
+          if (!length) break;
+          const start = offset + identifier.length + length.length;
+          const end = length.unknown ? to : start + length.value;
+          if (end > to) break;
+          if (identifier.value === id) return { start, end };
+          offset = end;
+        }
+      }
+      const segment = findElement(0, size, 0x18538067);
+      const tracks = segment && findElement(segment.start, segment.end, 0x1654ae6b);
+      for (let from = tracks?.start; tracks && from < tracks.end;) {
+        const track = findElement(from, tracks.end, 0xae);
+        if (!track) break;
+        from = track.end;
+        const audio = findElement(track.start, track.end, 0xe1);
+        if (!audio) continue;
+        const codec = findElement(track.start, track.end, 0x86);
+        if (codec && textAt(codec.start, "A_OPUS")) return { rate: 48000 };
+        const frequency = findElement(audio.start, audio.end, 0x78b5) || findElement(audio.start, audio.end, 0xb5);
+        if (frequency) {
+          const length = frequency.end - frequency.start;
+          if (length === 4) return { rate: Math.round(view.getFloat32(frequency.start)) };
+          if (length === 8) return { rate: Math.round(view.getFloat64(frequency.start)) };
+        }
+        return { rate: 8000 };
+      }
+    }
+
+    for (let offset = firstFrame; offset + 7 <= Math.min(size, firstFrame + 4096); offset++) {
+      if (u8(offset) !== 255) continue;
+      const second = u8(offset + 1);
+      const third = u8(offset + 2);
+      if ((second & 246) === 240) {
+        const rate = aacRates[(third >> 2) & 15];
+        if (rate) return { rate };
+      }
+      const version = (second >> 3) & 3;
+      const layer = (second >> 1) & 3;
+      const bitrate = third >> 4;
+      const rateIndex = (third >> 2) & 3;
+      if ((second & 224) === 224 && version !== 1 && layer && bitrate !== 15 && rateIndex !== 3) {
+        return { rate: [44100, 48000, 32000][rateIndex] / [4, 0, 2, 1][version] };
+      }
+    }
+    return {};
+  }
+
+  function setLoading(loading) {
+    elements.waveform.classList.toggle("loading", loading);
+    for (const id of ["start", "end", "preview", "download"]) elements[id].disabled = loading;
+    for (const handle of Object.values(handles)) {
+      handle.tabIndex = loading ? -1 : 0;
+      handle.setAttribute("aria-disabled", String(loading));
+    }
+  }
+
+  async function loadFile(file) {
+    if (!file) return;
+    const version = ++loadVersion;
+    stopPreview();
+    setLoading(true);
+    elements.status.textContent = "Reading " + file.name + "…";
+    try {
+      const bytes = await file.arrayBuffer();
+      if (version !== loadVersion) return;
+      const { rate, mask } = sourceFormat(bytes);
+      if (!rate) throw new Error("format");
+      const decoder = new OfflineAudio(1, 1, rate);
+      const buffer = await decoder.decodeAudioData(bytes);
+      if (version !== loadVersion) return;
+      showAudio(buffer, file.name, false, mask);
+      elements.status.textContent = "";
+    } catch {
+      if (version === loadVersion) {
+        elements.status.textContent = "Couldn’t read this audio. Try a WAV, MP3, or another format your browser can play.";
+      }
+    } finally {
+      if (version === loadVersion) setLoading(false);
+    }
+  }
+
+  function stopPreview() {
+    if (playing) {
+      const active = playing;
+      playing = null;
+      if (active.source) {
+        active.source.onended = null;
+        active.source.stop();
+        active.source.disconnect();
+      }
+      cancelAnimationFrame(active.animation);
+    }
+    elements.playhead.hidden = true;
+    elements.preview.textContent = "Preview";
+    elements.preview.classList.remove("playing");
+  }
+
+  async function togglePreview() {
+    if (playing) {
+      stopPreview();
+      return;
+    }
+    const active = {};
+    playing = active;
+    elements.preview.textContent = "Stop";
+    elements.preview.classList.add("playing");
+    try {
+      audioContext ||= new Audio();
+      await audioContext.resume();
+      if (playing !== active) return;
+      const source = audioContext.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(audioContext.destination);
+      const start = timeFor(bounds.start);
+      const end = timeFor(bounds.end);
+      const started = audioContext.currentTime;
+      source.start(started, start, end - start);
+      active.source = source;
+      source.onended = () => {
+        if (playing === active) stopPreview();
+      };
+      function updatePlayhead() {
+        const time = clamp(start + audioContext.currentTime - started, start, end);
+        elements.playhead.style.left = 100 * time / audioBuffer.duration + "%";
+        active.animation = requestAnimationFrame(updatePlayhead);
+      }
+      updatePlayhead();
+      elements.playhead.hidden = false;
+    } catch {
+      if (playing !== active) return;
+      stopPreview();
+      elements.status.textContent = "Audio playback couldn’t start. Try previewing again.";
+    }
+  }
+
+  function exportWav(buffer, start, end, mask) {
+    const channels = buffer.numberOfChannels;
+    const extensible = channels > 2 || mask !== 0;
+    const formatLength = extensible ? 40 : 16;
+    const dataOffset = 28 + formatLength;
+    const dataLength = (end - start) * channels * 2;
+    if (dataLength > 0xffffffff - dataOffset + 8) throw new Error("size");
+    const bytes = new ArrayBuffer(dataOffset + dataLength);
+    const view = new DataView(bytes);
+    const write = (offset, word) => [...word].forEach((character, index) => view.setUint8(offset + index, character.charCodeAt(0)));
+    write(0, "RIFF");
+    view.setUint32(4, bytes.byteLength - 8, true);
+    write(8, "WAVE");
+    write(12, "fmt ");
+    view.setUint32(16, formatLength, true);
+    view.setUint16(20, extensible ? 0xfffe : 1, true);
+    view.setUint16(22, channels, true);
+    view.setUint32(24, buffer.sampleRate, true);
+    view.setUint32(28, buffer.sampleRate * channels * 2, true);
+    view.setUint16(32, channels * 2, true);
+    view.setUint16(34, 16, true);
+    if (extensible) {
+      view.setUint16(36, 22, true);
+      view.setUint16(38, 16, true);
+      view.setUint32(40, mask, true);
+      new Uint8Array(bytes, 44, 16).set([1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113]);
+    }
+    write(dataOffset - 8, "data");
+    view.setUint32(dataOffset - 4, dataLength, true);
+    const tracks = Array.from({ length: channels }, (_, channel) => buffer.getChannelData(channel));
+    let cursor = dataOffset;
+    for (let frame = start; frame < end; frame++) {
+      for (const track of tracks) {
+        const sample = clamp(track[frame], -1, 1);
+        view.setInt16(cursor, Math.round(sample < 0 ? sample * 32768 : sample * 32767), true);
+        cursor += 2;
+      }
+    }
+    return new Blob([bytes], { type: "audio/wav" });
+  }
+
+  function downloadSelection() {
+    try {
+      const wav = exportWav(audioBuffer, bounds.start, bounds.end, channelMask);
+      const url = URL.createObjectURL(wav);
+      const link = document.createElement("a");
+      const stem = fileName.replace(/\.[^.]+$/, "");
+      link.href = url;
+      link.download = (stem || "audio") + "-trim.wav";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      elements.status.textContent = "WAV prepared · " + shortTime(timeFor(bounds.end - bounds.start)) + " s";
+    } catch {
+      elements.status.textContent = "Couldn’t create the WAV. Try exporting a shorter selection.";
+    }
+  }
+
+  function frameAt(clientX) {
+    const rect = elements.waveform.getBoundingClientRect();
+    return Math.round((clientX - rect.left) / rect.width * audioBuffer.length);
+  }
+
+  elements.waveform.addEventListener("pointerdown", event => {
+    if (elements.preview.disabled || event.button !== 0 || drag) return;
+    const frame = frameAt(event.clientX);
+    const target = event.target.closest(".handle");
+    const part = target === handles.start ? "start" : target === handles.end ? "end" :
+      Math.abs(frame - bounds.start) < Math.abs(frame - bounds.end) ? "start" : "end";
+    handles[part].focus({ preventScroll: true });
+    drag = { part, id: event.pointerId, offset: target ? frame - bounds[part] : 0 };
+    elements.waveform.setPointerCapture(event.pointerId);
+    if (!target) changeBoundary(part, frame);
+    event.preventDefault();
+  });
+  elements.waveform.addEventListener("pointermove", event => {
+    if (drag?.id === event.pointerId && !elements.preview.disabled) {
+      changeBoundary(drag.part, frameAt(event.clientX) - drag.offset);
+    }
+  });
+  elements.waveform.addEventListener("lostpointercapture", event => {
+    if (drag?.id === event.pointerId) drag = null;
+  });
+  for (const part of ["start", "end"]) {
+    elements[part].addEventListener("change", () => {
+      const value = elements[part].valueAsNumber;
+      if (Number.isFinite(value)) changeBoundary(part, Math.round(value * audioBuffer.sampleRate));
+      else syncSelection();
+    });
+    elements[part].addEventListener("keydown", event => {
+      if (event.key === "Enter") event.currentTarget.blur();
+    });
+    handles[part].addEventListener("keydown", event => {
+      const step = Math.max(1, Math.round(audioBuffer.sampleRate * (event.shiftKey ? .1 : .01)));
+      const targets = {
+        ArrowLeft: bounds[part] - step, ArrowDown: bounds[part] - step,
+        ArrowRight: bounds[part] + step, ArrowUp: bounds[part] + step,
+        Home: 0, End: audioBuffer.length
+      };
+      if (!Object.hasOwn(targets, event.key) || elements.preview.disabled) return;
+      event.preventDefault();
+      changeBoundary(part, targets[event.key]);
+    });
+  }
+
+  elements.choose.addEventListener("click", () => elements.file.click());
+  elements.file.addEventListener("change", () => {
+    loadFile(elements.file.files[0]);
+    elements.file.value = "";
+  });
+  let dragDepth = 0;
+  function hasFiles(event) { return event.dataTransfer?.types.includes("Files"); }
+  window.addEventListener("dragenter", event => {
+    if (!hasFiles(event)) return;
+    dragDepth++;
+    document.body.classList.add("drop-active");
+  });
+  window.addEventListener("dragleave", event => {
+    if (!hasFiles(event)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) document.body.classList.remove("drop-active");
+  });
+  window.addEventListener("dragover", event => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  });
+  window.addEventListener("drop", event => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepth = 0;
+    document.body.classList.remove("drop-active");
+    loadFile(event.dataTransfer.files[0]);
+  });
+  elements.preview.addEventListener("click", togglePreview);
+  elements.download.addEventListener("click", downloadSelection);
+  window.addEventListener("pagehide", stopPreview);
+  const demo = makeDemo();
+  function loadDemo() {
+    loadVersion++;
+    setLoading(false);
+    elements.status.textContent = "";
+    showAudio(demo, "Three-tone demo", true);
+  }
+  elements.demo.addEventListener("click", loadDemo);
+  loadDemo();
+  new ResizeObserver(() => {
+    drawRuler();
+    drawWave();
+  }).observe(elements.waveform);
+</script>
+</body>
+</html>

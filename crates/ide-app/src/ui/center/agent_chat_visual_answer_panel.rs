@@ -4,7 +4,9 @@
 use ide_core::visual_answers::{VisualActionKind, VisualAnswer, VisualSubmissionStatus};
 
 use super::agent_chat_visual_answer::{kind_label, VisualAnswerChat, VisualSlot};
-use super::agent_chat_visual_answer_attach::{measured_height, ComposerEscape};
+use super::agent_chat_visual_answer_attach::{
+    band_attachment, measured_height, BandAttachment, ComposerEscape,
+};
 use super::agent_chat_visual_answer_placement::inline_content_height;
 use super::*;
 
@@ -28,6 +30,14 @@ fn fitted_content_height(measured: Option<f32>, bound: f32) -> f32 {
     measured
         .map(|height| (height + CONTENT_BORDER).clamp(FITTED_MIN_HEIGHT.min(bound), bound))
         .unwrap_or(bound)
+}
+
+/// A choice above the composer normally closes from its Band row (Hide/X).
+/// A sent or detached one reopened from its transcript card has no Band row,
+/// so its own header must offer the way out. Results in their card collapse
+/// from the card; expanded results dock back into it.
+fn closes_from_header(inline: bool, takes_composer: bool, band: Option<BandAttachment>) -> bool {
+    !inline && takes_composer && band.is_none()
 }
 
 fn element_key(answer: &VisualAnswer) -> u64 {
@@ -147,6 +157,8 @@ impl CenterArea {
         let error = entry.error.clone().or_else(|| entry.note_error.clone());
         let invalid = !entry.render_errors.is_empty();
         let key = element_key(&answer);
+        let header_close =
+            closes_from_header(inline, entry.takes_composer(), band_attachment(entry));
         let agent_id = agent.id;
         let host = self.web_host.clone();
         let preferred_height = fitted_content_height(
@@ -234,8 +246,22 @@ impl CenterArea {
                     this.set_visual_panel_expanded(agent_id, !expanded, cx);
                 })),
             )
-            // A choice is hidden or detached from the composer band; only a
-            // result in its transcript card collapses from its own header.
+            // An unsent choice is hidden or detached from the composer band.
+            // Anything else above the composer closes from its own header.
+            .when(header_close, |header| {
+                header.child(
+                    crate::ui::style::header_icon_button(
+                        ("visual-answer-close", key),
+                        IconName::Close,
+                        cx,
+                    )
+                    .tooltip("Close (Esc). It stays in the conversation.")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.collapse_visual_answer(agent_id, cx);
+                    })),
+                )
+            })
+            // A result in its transcript card collapses from its own header.
             .when(inline, |header| {
                 header.child(
                     crate::ui::style::header_icon_button(
@@ -620,7 +646,18 @@ impl CenterArea {
 
 #[cfg(test)]
 mod tests {
-    use super::{docked_content_height, fitted_content_height};
+    use super::{closes_from_header, docked_content_height, fitted_content_height, BandAttachment};
+
+    #[test]
+    fn a_reopened_sent_or_detached_choice_closes_from_its_header() {
+        // Sent or detached, reopened above the composer: no Band row, so the header closes it.
+        assert!(closes_from_header(false, true, None));
+        // An unsent choice keeps closing from the Band row (Hide/X).
+        assert!(!closes_from_header(false, true, Some(BandAttachment::Open)));
+        // Results collapse from their card, or dock back into it when expanded.
+        assert!(!closes_from_header(true, false, None));
+        assert!(!closes_from_header(false, false, None));
+    }
 
     #[test]
     fn docked_content_is_bounded_by_the_workspace() {

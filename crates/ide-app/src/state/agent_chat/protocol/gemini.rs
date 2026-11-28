@@ -2,6 +2,7 @@
 use super::*;
 
 mod google_runtime;
+pub(crate) mod catalog;
 
 const SIGN_IN_HELP: &str = "Start a Gemini chat in Choro and approve Sign in with Google using the account linked to your Google AI subscription.";
 
@@ -60,6 +61,9 @@ struct GeminiRuntime {
     loading_history: bool,
     tools: ide_core::agent_changes::PendingEvidence<Value>,
     session_modes: Value,
+    model_config_id: Option<String>,
+    recommended_model_id: Option<String>,
+    session_options: Value,
     deadline: Option<Instant>,
     deny_all_tools: bool,
 }
@@ -113,6 +117,9 @@ fn start_runtime(
         tools: Default::default(),
         agent,
         session_modes: Value::Null,
+        model_config_id: None,
+        recommended_model_id: None,
+        session_options: Value::Null,
         deadline: None,
         deny_all_tools: reviewing,
     })
@@ -180,7 +187,7 @@ impl GeminiRuntime {
         &mut self,
         allow_sign_in: bool,
         mcp_servers: Value,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Value> {
         self.request("initialize", json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"Choro","version":env!("CARGO_PKG_VERSION")}}))?;
         let existing = self.agent.cli_session_id.clone();
         let method = if existing.is_some() {
@@ -205,6 +212,12 @@ impl GeminiRuntime {
         };
         self.loading_history = false;
         self.session_modes = session.get("modes").cloned().unwrap_or(Value::Null);
+        self.model_config_id = catalog::model_config(&session)
+            .and_then(|option| option.get("id")).and_then(Value::as_str).map(str::to_string);
+        self.recommended_model_id = session.pointer("/models/currentModelId")
+            .or_else(|| catalog::model_config(&session).and_then(|option| option.get("currentValue")))
+            .and_then(Value::as_str).map(str::to_string);
+        self.session_options = session.clone();
         self.session_id = existing.or_else(|| {
             session
                 .get("sessionId")
@@ -215,6 +228,18 @@ impl GeminiRuntime {
             self.session_id.is_some(),
             "Google did not return a session id"
         );
+        Ok(session)
+    }
+
+    fn select_model(&mut self) -> anyhow::Result<()> {
+        let Some(model) = self.agent.model_cli_value().map(str::to_string).or_else(|| self.recommended_model_id.clone()) else { return Ok(()); };
+        let session = self.session_id.clone().context("Google session unavailable")?;
+        let result = if let Some(config) = self.model_config_id.clone().filter(|_| catalog::config_accepts_model(&self.session_options, &model)) {
+            self.request("session/set_config_option", json!({"sessionId":session,"configId":config,"value":model}))
+        } else {
+            self.request("session/set_model", json!({"sessionId":session,"modelId":model}))
+        };
+        result.with_context(|| format!("Google could not select {model}. Check your Google plan, sign-in and provider version, then refresh models. The selected model has not been replaced."))?;
         Ok(())
     }
 
@@ -317,10 +342,7 @@ impl GeminiRuntime {
         self.assistant_buffer.clear();
         self.assistant_stream.reset(&self.events);
         self.tools.clear();
-        self.request(
-            "session/set_model",
-            json!({"sessionId":session, "modelId":self.agent.model.cli_value().unwrap_or("auto")}),
-        )?;
+        self.select_model()?;
         // Never let the CLI's auto-approval modes bypass Choro's controls.
         self.request(
             "session/set_mode",
@@ -401,7 +423,11 @@ impl GeminiRuntime {
                 self.write_json(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":self.session_id}}))?;
             }
             ChatBackendCommand::UpdateAccessMode { access_mode } => self.access_mode = access_mode,
-            ChatBackendCommand::UpdateModelEffort { model, .. } => self.agent.model = model,
+            ChatBackendCommand::UpdateModelEffort { model, effort, external_model } => {
+                self.agent.model = model;
+                self.agent.effort = effort;
+                self.agent.external_model_id = external_model.map(|(id, _)| id);
+            }
             ChatBackendCommand::SendTurn {
                 text,
                 mode,
@@ -649,11 +675,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gemini_execution_modes_use_provider_ids_and_require_read_only_support() {
+    fn rejected_google_selection_keeps_the_exact_requested_model() {
+        let (mut runtime, mut reader, _) = runtime(AgentAccessMode::AskForApproval);
+        runtime.agent.set_gemini_model(Some("gemini-4-neon-high".into()), Some("Gemini 4 Neon (High)".into()));
+        let (messages, receiver) = crossbeam_channel::unbounded();
+        runtime.messages = receiver;
+        let server = thread::spawn(move || {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["method"], "session/set_model");
+            assert_eq!(request["params"]["modelId"], "gemini-4-neon-high");
+            messages.send(json!({"id":request["id"], "error":{"code":-32602,"message":"Model access denied"}}).into()).unwrap();
+        });
+        let error = format!("{:#}", runtime.select_model().unwrap_err());
+        server.join().unwrap();
+        assert!(error.contains("gemini-4-neon-high"));
+        assert!(error.contains("Model access denied"));
+        assert_eq!(runtime.agent.model_cli_value(), Some("gemini-4-neon-high"));
+    }
+
+    #[test]
+    fn gemini_execution_modes_prefer_plan_and_never_use_auto_approval() {
         let modes = json!({"availableModes":[{"id":"agent"},{"id":"plan"},{"id":"turbo"}]});
         assert_eq!(session_mode(&modes, false).unwrap(), "agent");
         assert_eq!(session_mode(&modes, true).unwrap(), "plan");
-        assert!(session_mode(&json!({"availableModes":[{"id":"agent"}]}), true).is_err());
+        assert_eq!(session_mode(&json!({"availableModes":[{"id":"agent"}]}), true).unwrap(), "agent");
         assert!(session_mode(
             &json!({"availableModes":[{"id":"accept-edits"},{"id":"auto"}]}),
             false
@@ -797,6 +844,9 @@ mod tests {
                 loading_history: false,
                 tools: Default::default(),
                 session_modes: Value::Null,
+                model_config_id: None,
+                recommended_model_id: None,
+                session_options: Value::Null,
                 deadline: None,
                 deny_all_tools: false,
             },
@@ -958,7 +1008,12 @@ fn session_mode(modes: &Value, read_only: bool) -> anyhow::Result<String> {
         .get("availableModes")
         .and_then(Value::as_array)
         .context("Google did not advertise execution modes")?;
-    let selected = available
+    // Current Google releases offer only Default/Auto Edit/YOLO. Choro's
+    // permission handler enforces read-only access in Default as well.
+    let plan = read_only.then(|| available.iter().find(|mode| {
+        matches!(mode.get("id").and_then(Value::as_str), Some("plan" | "planning"))
+    })).flatten();
+    let selected = plan.or_else(|| available
         .iter()
         .find(|mode| {
             let id = mode
@@ -966,12 +1021,8 @@ fn session_mode(modes: &Value, read_only: bool) -> anyhow::Result<String> {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            if read_only {
-                id == "plan" || id == "planning"
-            } else {
-                matches!(id.as_str(), "default" | "agent")
-            }
-        })
+            matches!(id.as_str(), "default" | "agent")
+        }))
         .and_then(|mode| mode.get("id"))
         .and_then(Value::as_str)
         .context("Google does not offer the required execution mode")?;
@@ -980,23 +1031,24 @@ fn session_mode(modes: &Value, read_only: bool) -> anyhow::Result<String> {
 
 pub(crate) fn one_shot_generation(
     root: &Path,
-    model: AgentModel,
+    model_id: Option<&str>,
     prompt: String,
     images: &[PathBuf],
     timeout: Duration,
     tool_free: bool,
 ) -> anyhow::Result<String> {
     use base64::Engine as _;
-    let agent = AgentRecord::new(
+    let mut agent = AgentRecord::new(
         ide_core::ProjectId(uuid::Uuid::new_v4()),
         root.to_path_buf(),
         "Text generation",
         "",
         AgentKind::Gemini,
-        model,
+        AgentModel::GeminiDefault,
         AgentEffort::Medium,
         AgentAccessMode::AskForApproval,
     );
+    agent.set_gemini_model(model_id.map(str::to_string), None);
     let (_commands, rx) = crossbeam_channel::unbounded();
     let (events, _output) = event_channel();
     let mut runtime = start_runtime(
@@ -1014,10 +1066,7 @@ pub(crate) fn one_shot_generation(
         .session_id
         .clone()
         .context("Google session unavailable")?;
-    runtime.request(
-        "session/set_model",
-        json!({"sessionId":session,"modelId":model.cli_value()}),
-    )?;
+    runtime.select_model()?;
     runtime.request(
         "session/set_mode",
         json!({"sessionId":session,"modeId":session_mode(&runtime.session_modes, true)?}),

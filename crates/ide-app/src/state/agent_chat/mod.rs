@@ -1062,6 +1062,16 @@ impl AgentChatState {
         self.publish_change(agent_id, ChatChangeCategories::CONTROLS, cx);
     }
 
+    pub fn update_gemini_model(&mut self, agent_id: Uuid, id: Option<String>, cx: &mut Context<Self>) {
+        if let Some(controller) = self.controllers.get(&agent_id) {
+            let _ = controller.send(ChatBackendCommand::UpdateModelEffort {
+                model: AgentModel::GeminiDefault, effort: AgentEffort::Medium,
+                external_model: id.map(|id| (id, Vec::new())),
+            });
+        }
+        self.publish_change(agent_id, ChatChangeCategories::CONTROLS, cx);
+    }
+
     pub fn update_title(&mut self, agent_id: Uuid, title: String, cx: &mut Context<Self>) {
         let Some(session) = self.sessions.get_mut(&agent_id) else {
             return;

@@ -16,12 +16,14 @@ use super::{
     open_code::{OpenCodeCatalog, OpenCodeCatalogState, OpenCodeModel},
     Workspace,
 };
+pub(crate) use super::agent_chat::protocol::gemini::catalog::GeminiModel;
 
 #[derive(Clone, Debug)]
 pub(crate) enum ModelChoice {
     BuiltIn(AgentKind, AgentModel),
     Codex(CodexModel),
     OpenCode(OpenCodeModel),
+    Gemini(GeminiModel),
 }
 
 impl ModelChoice {
@@ -30,6 +32,7 @@ impl ModelChoice {
             Self::BuiltIn(provider, _) => *provider,
             Self::Codex(_) => AgentKind::Codex,
             Self::OpenCode(_) => AgentKind::OpenCode,
+            Self::Gemini(_) => AgentKind::Gemini,
         }
     }
 
@@ -38,13 +41,15 @@ impl ModelChoice {
             Self::BuiltIn(_, model) => model.short_label(),
             Self::Codex(model) => &model.name,
             Self::OpenCode(model) => &model.name,
+            Self::Gemini(model) => &model.name,
         }
     }
 
-    pub fn menu_label(&self) -> &str {
+    pub fn menu_label(&self) -> String {
         match self {
-            Self::BuiltIn(_, model) => model.menu_label(),
-            _ => self.label(),
+            Self::BuiltIn(_, model) => model.menu_label().into(),
+            Self::Gemini(model) => model.menu_label(),
+            _ => self.label().into(),
         }
     }
 
@@ -65,6 +70,11 @@ impl ModelChoice {
             ),
             Self::OpenCode(model) => (
                 AgentModel::OpenCode,
+                Some(model.id.clone()),
+                Some(model.name.clone()),
+            ),
+            Self::Gemini(model) => (
+                AgentModel::GeminiDefault,
                 Some(model.id.clone()),
                 Some(model.name.clone()),
             ),
@@ -99,6 +109,7 @@ impl ModelChoice {
             Self::BuiltIn(_, model) => model.efforts(),
             Self::Codex(model) => model.efforts.clone(),
             Self::OpenCode(model) => AgentEffort::supported_variants(&model.variants),
+            Self::Gemini(_) => Vec::new(),
         }
     }
 
@@ -111,6 +122,7 @@ impl ModelChoice {
                 .or_else(|| model.efforts.first().copied())
                 .unwrap_or_default(),
             Self::OpenCode(_) => self.efforts().first().copied().unwrap_or_default(),
+            Self::Gemini(_) => AgentEffort::default(),
         }
     }
 }
@@ -119,6 +131,15 @@ impl ModelChoice {
 pub(crate) struct ProjectModels {
     pub codex: CodexCatalog,
     pub open_code: OpenCodeCatalog,
+    pub gemini: GeminiCatalog,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct GeminiCatalog {
+    pub models: Vec<GeminiModel>,
+    pub loading: bool,
+    pub error: Option<String>,
+    refreshed_at: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -127,6 +148,13 @@ pub(crate) struct ModelCatalog {
 }
 
 impl ModelCatalog {
+    pub fn gemini_model(&self, path: &Path, id: &str) -> Option<GeminiModel> {
+        self.choices(AgentKind::Gemini, path).into_iter().find_map(|choice| match choice {
+            ModelChoice::Gemini(model) if model.id == id => Some(model),
+            _ => None,
+        })
+    }
+
     pub fn project(&self, path: &Path) -> ProjectModels {
         self.projects.get(path).cloned().unwrap_or_default()
     }
@@ -136,6 +164,12 @@ impl ModelCatalog {
             return Vec::new();
         }
         match provider {
+            AgentKind::Gemini => {
+                let mut choices = vec![ModelChoice::BuiltIn(provider, AgentModel::GeminiDefault)];
+                let live = self.projects.get(path).map(|project| project.gemini.models.as_slice()).unwrap_or_default();
+                choices.extend(super::agent_chat::protocol::gemini::catalog::model_choices(live).into_iter().map(ModelChoice::Gemini));
+                choices
+            }
             AgentKind::Codex => {
                 let mut choices = vec![ModelChoice::BuiltIn(provider, AgentModel::CodexDefault)];
                 if let Some(project) = self.projects.get(path) {
@@ -170,6 +204,7 @@ impl ModelCatalog {
                 matches!(
                     choice,
                     ModelChoice::BuiltIn(AgentKind::Codex, AgentModel::CodexDefault)
+                        | ModelChoice::BuiltIn(AgentKind::Gemini, AgentModel::GeminiDefault)
                 ) || !hidden.contains(&choice.favorite_key())
             })
             .collect()
@@ -178,6 +213,8 @@ impl ModelCatalog {
     pub fn status(&self, provider: AgentKind, path: &Path) -> Option<String> {
         let project = self.projects.get(path)?;
         match provider {
+            AgentKind::Gemini if project.gemini.loading => Some("Refreshing Gemini models…".into()),
+            AgentKind::Gemini => project.gemini.error.clone(),
             AgentKind::Codex if project.codex.loading => Some("Refreshing Codex models…".into()),
             AgentKind::Codex => project.codex.error.clone(),
             AgentKind::OpenCode if project.open_code.state == OpenCodeCatalogState::Loading => {
@@ -227,6 +264,29 @@ impl Workspace {
     ) {
         let mut started = false;
         let project = self.model_catalog.projects.entry(path.clone()).or_default();
+        if !project.gemini.loading && (force || project.gemini.refreshed_at.is_none_or(|at| at.elapsed() > std::time::Duration::from_secs(30))) {
+            started = true;
+            project.gemini.loading = true;
+            project.gemini.error = None;
+            let requested = path.clone();
+            let catalog_path = path.clone();
+            cx.spawn(async move |this, cx| {
+                let discovery = cx.background_executor().spawn(async move {
+                    super::agent_chat::protocol::gemini::catalog::discover(&requested)
+                }).await;
+                let _ = this.update(cx, |this, cx| {
+                    let catalog = &mut this.model_catalog.projects.entry(catalog_path).or_default().gemini;
+                    catalog.loading = false;
+                    catalog.refreshed_at = Some(Instant::now());
+                    match discovery {
+                        Ok(Some(models)) => catalog.models = models,
+                        Ok(None) => catalog.error = Some("Start a Gemini chat to install Google's provider and sign in, then refresh models.".into()),
+                        Err(error) => catalog.error = Some(ide_core::redact_sensitive_text(&format!("{error:#}"))),
+                    }
+                    cx.notify();
+                });
+            }).detach();
+        }
         if !project.codex.loading && (force || project.codex.stale_for(&path)) {
             started = true;
             project.codex.loading = true;
@@ -326,6 +386,47 @@ mod tests {
     }
 
     #[test]
+    fn google_live_models_share_identity_visibility_and_project_scope() {
+        let path = Path::new("/google-project");
+        let mut catalog = ModelCatalog::default();
+        catalog.projects.entry(path.into()).or_default().gemini.models = vec![GeminiModel {
+            id: "future-google".into(), name: "Future Google".into(), reported: true,
+        }];
+        let choices = catalog.choices(AgentKind::Gemini, path);
+        let future = choices.iter().find(|choice| choice.selection().model_cli_value() == Some("future-google")).unwrap();
+        assert_eq!(future.selection().normalized().model_cli_value(), Some("future-google"));
+        let other = catalog.choices(AgentKind::Gemini, Path::new("/other"));
+        assert_eq!(other.len(), choices.len() - 1);
+        assert!(!other.iter().any(|choice| choice.selection().model_cli_value() == Some("future-google")));
+        let hidden = choices.iter().map(ModelChoice::favorite_key).collect::<Vec<_>>();
+        assert_eq!(catalog.visible_choices(AgentKind::Gemini, path, &hidden).len(), 1);
+        let google = &mut catalog.projects.get_mut(path).unwrap().gemini;
+        google.loading = true;
+        google.error = Some("Offline".into());
+        assert_eq!(catalog.choices(AgentKind::Gemini, path).len(), choices.len());
+    }
+
+    #[test]
+    fn published_google_choices_keep_saved_identity_when_live_access_changes() {
+        let path = Path::new("/google-project");
+        let mut catalog = ModelCatalog::default();
+        let before = catalog.choices(AgentKind::Gemini, path).into_iter()
+            .find(|choice| choice.selection().model_cli_value() == Some("gemini-4-neon-high")).unwrap();
+        assert!(before.menu_label().contains("Access unverified"));
+        let saved: GenerationAgent = serde_json::from_str(&serde_json::to_string(&before.selection()).unwrap()).unwrap();
+        assert_eq!(saved.clone().normalized().model_cli_value(), Some("gemini-4-neon-high"));
+        catalog.projects.entry(path.into()).or_default().gemini.models = vec![GeminiModel {
+            id: "gemini-4-neon-high".into(), name: "Gemini 4 Neon (High)".into(), reported: true,
+        }];
+        let after = catalog.choices(AgentKind::Gemini, path).into_iter()
+            .find(|choice| choice.favorite_key() == before.favorite_key()).unwrap();
+        assert!(!after.menu_label().contains("Access unverified"));
+        assert_eq!(saved, after.selection());
+        assert!(after.matches(saved.provider, saved.model, saved.external_model_id.as_deref()));
+        assert!(catalog.gemini_model(path, "gemini-4-carbon-high").is_some());
+    }
+
+    #[test]
     fn live_choices_are_project_scoped_and_keep_exact_identity_and_capabilities() {
         let path = Path::new("/project-a");
         let mut catalog = ModelCatalog::default();
@@ -357,7 +458,7 @@ mod tests {
                 .len(),
             1
         );
-        assert!(catalog.choices(AgentKind::Gemini, path).is_empty());
+        assert!(catalog.choices(AgentKind::Gemini, path).iter().any(|choice| choice.selection().model_cli_value() == Some("gemini-4-neon-high")));
         assert!(choices[0].efforts().is_empty());
     }
 

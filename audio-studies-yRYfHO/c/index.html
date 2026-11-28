@@ -1,0 +1,1152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Splice Block — local audio trimmer</title>
+<style>
+  :root {
+    --paper: #f1ebdd;
+    --paper-deep: #e6dcc6;
+    --ink: #1d1a15;
+    --ink-soft: #5d5547;
+    --rule: #cdbf9f;
+    --tape-oxide: #2b2019;
+    --tape-oxide-2: #362920;
+    --wave: #f0e3c4;
+    --tape: #f5b800;
+    --tape-wash: rgba(245, 184, 0, 0.17);
+    --mark: #ff4b1f;
+    --head: #33d1ff;
+    --shade: rgba(14, 9, 6, 0.62);
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --radius: 12px;
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--ink);
+    font: 15px/1.45 var(--sans);
+    background:
+      repeating-linear-gradient(0deg, transparent 0 27px, rgba(93, 85, 71, 0.07) 27px 28px),
+      var(--paper);
+  }
+
+  .app { max-width: 1040px; margin: 0 auto; padding: 28px 20px 48px; }
+
+  /* ---------- masthead ---------- */
+  .masthead { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding-bottom: 18px; border-bottom: 2px solid var(--ink); margin-bottom: 22px; }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .logo { width: 46px; height: 46px; border-radius: 8px; background: var(--ink); position: relative; flex: none; overflow: hidden; }
+  .logo::before { content: ""; position: absolute; left: -6px; right: -6px; top: 17px; height: 12px; background: var(--tape-oxide-2);
+    box-shadow: inset 0 2px 0 var(--tape), inset 0 -2px 0 var(--tape); }
+  .logo::after { content: ""; position: absolute; left: 21px; top: 6px; width: 3px; height: 34px; background: var(--mark); transform: skewX(-24deg); }
+  h1 { font: 700 30px/1 var(--serif); letter-spacing: -0.01em; margin: 0; }
+  .tagline { margin: 4px 0 0; color: var(--ink-soft); font-size: 14px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font: 12px/1 var(--mono); color: var(--ink-soft); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+  .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; flex: none; }
+  .swatch-tape { background: repeating-linear-gradient(-45deg, var(--tape) 0 4px, #ffd24a 4px 8px); }
+  .swatch-mark { background: var(--mark); width: 5px; }
+  .swatch-head { background: var(--head); width: 3px; box-shadow: 0 0 6px var(--head); }
+
+  /* ---------- loader ---------- */
+  .dropzone { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding: 16px 18px; border: 2px dashed var(--rule); border-radius: var(--radius); background: rgba(255, 255, 255, 0.35);
+    transition: border-color .15s, background .15s; }
+  .dropzone.is-over { border-color: var(--mark); background: rgba(255, 75, 31, 0.06); }
+  .drop-title { margin: 0; font-weight: 650; }
+  .drop-sub { margin: 2px 0 0; color: var(--ink-soft); font-size: 13px; }
+  .loader-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+  /* ---------- buttons ---------- */
+  .btn { appearance: none; font: 600 14px/1 var(--sans); color: var(--ink); background: transparent;
+    border: 2px solid var(--ink); border-radius: 999px; padding: 0 18px; min-height: 44px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap;
+    transition: transform .08s, background .15s, color .15s; }
+  .btn:hover { background: rgba(29, 26, 21, 0.07); }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .btn:focus-visible, .handle:focus-visible, .band:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 3px solid var(--head); outline-offset: 2px; }
+  .btn-ink { background: var(--ink); color: var(--paper); }
+  .btn-ink:hover { background: #000; }
+  .btn-play .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--head); box-shadow: 0 0 0 3px rgba(51, 209, 255, .25); }
+  .btn-play.is-playing { background: var(--ink); color: var(--paper); }
+  .btn-play.is-playing .dot { border-radius: 2px; }
+
+  /* ---------- deck ---------- */
+  .deck { margin-top: 18px; padding: 16px; border-radius: 16px; background: var(--ink); color: var(--paper);
+    box-shadow: 0 18px 40px -24px rgba(29, 26, 21, 0.8); }
+  .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin: 0 4px 12px; font: 12px/1.3 var(--mono); color: #b8ab90; }
+  .meta strong { font: 650 15px/1.3 var(--sans); color: var(--paper); overflow-wrap: anywhere; }
+  .meta .note { color: var(--tape); }
+
+  .stage-wrap { padding: 0 18px; border-radius: 10px; background: var(--tape-oxide); }
+  .stage { position: relative; height: 240px; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .empty { position: absolute; inset: 0; display: grid; place-items: center; font: 13px var(--mono); color: #a99b7e; }
+
+  .shade { position: absolute; top: 0; bottom: 0; background: var(--shade); pointer-events: none; }
+  .shade-l { left: 0; }
+  .shade-r { right: 0; }
+  .sel { position: absolute; top: 0; bottom: 0; background: var(--tape-wash); pointer-events: none;
+    box-shadow: inset 0 2px 0 var(--tape); }
+  .band { position: absolute; left: 0; right: 0; bottom: 0; height: 18px; pointer-events: auto; cursor: grab;
+    background: repeating-linear-gradient(-45deg, var(--tape) 0 7px, #ffd24a 7px 14px); opacity: .92; }
+  .band:active { cursor: grabbing; }
+
+  .handle { position: absolute; top: 0; bottom: 0; width: 36px; margin-left: -18px; cursor: ew-resize; z-index: 3; touch-action: none; }
+  .handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: 17px; width: 2px; background: var(--mark); }
+  .handle .grip { position: absolute; left: 50%; transform: translateX(-50%); padding: 4px 6px; border-radius: 5px;
+    background: var(--mark); color: #fff; font: 700 10px/1 var(--mono); letter-spacing: .06em; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+  .handle-in .grip { top: 30px; }
+  .handle-out .grip { bottom: 24px; }
+  .handle.is-active { z-index: 4; }
+  .handle.is-active::before, .handle:hover::before { width: 4px; left: 16px; }
+
+  .playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--head); z-index: 5;
+    pointer-events: none; box-shadow: 0 0 10px var(--head); }
+  .playhead::before { content: ""; position: absolute; top: 0; left: -6px; border: 7px solid transparent; border-top: 9px solid var(--head); border-bottom: 0; }
+  .playhead[hidden] { display: none; }
+
+  .hint { margin: 10px 4px 0; font-size: 12px; color: #a99b7e; }
+  .hint kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid #6b604c; border-radius: 4px; color: var(--paper); }
+
+  /* ---------- controls ---------- */
+  .controls { margin-top: 16px; padding: 16px; border-radius: 12px; background: var(--paper); color: var(--ink);
+    display: grid; gap: 16px; grid-template-columns: 1fr; }
+  .times { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .field-label { display: flex; align-items: center; gap: 6px; font: 600 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-soft); }
+  .field input, .field output, select { font: 600 16px/1 var(--mono); color: var(--ink); min-height: 44px; width: 100%;
+    border-radius: 8px; border: 2px solid var(--rule); background: #fffaf0; padding: 0 10px; }
+  .field output { display: flex; align-items: center; background: transparent; border-style: dashed; }
+  .field input.is-invalid { border-color: var(--mark); background: #fff0ea; }
+  .field .sub { font: 11px var(--mono); color: var(--ink-soft); min-height: 1em; }
+  #sel-dur { border-color: var(--tape); border-style: solid; background: #fff3c4; }
+  #pos-out { border-color: var(--head); border-style: solid; }
+
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding-top: 14px; border-top: 1px dashed var(--rule); }
+  .toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 6px; font-weight: 600; cursor: pointer; }
+  .toggle input { width: 20px; height: 20px; accent-color: var(--ink); }
+  .export-group { display: flex; gap: 8px; margin-left: auto; }
+  select { font: 600 13px/1 var(--sans); width: auto; border-radius: 999px; padding: 0 12px; cursor: pointer; }
+
+  .exported { margin-top: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 14px;
+    border-radius: 12px; background: rgba(245, 184, 0, 0.12); border: 1px solid rgba(245, 184, 0, 0.5); font: 12px var(--mono); color: var(--paper); }
+  .exported[hidden] { display: none; }
+  .exported audio { height: 36px; flex: 1 1 240px; max-width: 100%; }
+
+  .status { min-height: 1.5em; margin: 14px 4px 0; font: 13px var(--mono); color: var(--ink-soft); }
+  .status.is-error { color: #b42a0b; font-weight: 600; }
+  .status.is-ok { color: #2d6a2e; }
+
+  .drop-veil { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; pointer-events: none;
+    background: rgba(29, 26, 21, 0.72); color: var(--paper); font: 700 28px var(--serif); }
+  .drop-veil[hidden] { display: none; }
+  .drop-veil span { padding: 28px 40px; border: 3px dashed var(--tape); border-radius: 18px; }
+
+  @media (max-width: 860px) {
+    .actions .btn-play { flex: 1 1 200px; }
+    .export-group { margin-left: 0; }
+  }
+  @media (max-width: 560px) {
+    .app { padding: 18px 12px 36px; }
+    h1 { font-size: 25px; }
+    .deck { padding: 12px; }
+    .stage { height: 190px; }
+    .stage-wrap { padding: 0 16px; }
+    .times { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .loader-actions, .loader-actions .btn { width: 100%; }
+    .actions > * { flex: 1 1 100%; }
+    .export-group { width: 100%; }
+    .export-group .btn { flex: 1; }
+    .toggle { justify-content: center; border: 2px solid var(--rule); border-radius: 999px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="masthead">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <h1>Splice Block</h1>
+        <p class="tagline">Trim audio right here. Nothing is uploaded; it all stays in this page.</p>
+      </div>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span><i class="swatch swatch-tape"></i>selection</span>
+      <span><i class="swatch swatch-mark"></i>in / out</span>
+      <span><i class="swatch swatch-head"></i>playhead</span>
+    </div>
+  </header>
+
+  <section class="dropzone" id="dropzone" aria-label="Load audio">
+    <div>
+      <p class="drop-title">Drop an audio file anywhere on this page</p>
+      <p class="drop-sub">WAV, MP3, FLAC, OGG, M4A… anything your browser can decode.</p>
+    </div>
+    <div class="loader-actions">
+      <button class="btn btn-ink" id="pick-btn" type="button">Choose file…</button>
+      <button class="btn" id="demo-btn" type="button">Load demo tones</button>
+      <input id="file-input" type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff,.webm" hidden>
+    </div>
+  </section>
+
+  <section class="deck" aria-label="Trimmer">
+    <div class="meta" id="meta"><strong id="meta-name">No audio loaded</strong></div>
+
+    <div class="stage-wrap">
+      <div class="stage" id="stage">
+        <canvas id="wave" aria-label="Waveform" role="img"></canvas>
+        <div class="shade shade-l" id="shade-l"></div>
+        <div class="shade shade-r" id="shade-r"></div>
+        <div class="sel" id="sel">
+          <div class="band" id="band" title="Drag to move the selection"></div>
+        </div>
+        <div class="handle handle-in" id="handle-start" data-edge="start" role="slider" tabindex="0" aria-label="Selection start"><span class="grip">IN</span></div>
+        <div class="handle handle-out" id="handle-end" data-edge="end" role="slider" tabindex="0" aria-label="Selection end"><span class="grip">OUT</span></div>
+        <div class="playhead" id="playhead" hidden></div>
+        <div class="empty" id="empty">Preparing demo…</div>
+      </div>
+    </div>
+    <p class="hint">Drag across the waveform to select. Drag the <b>IN</b>/<b>OUT</b> marks to adjust, or the striped tape to move the whole range.
+      Arrow keys nudge a focused mark (<kbd>Shift</kbd> for bigger steps). <kbd>Space</kbd> previews.</p>
+
+    <div class="controls">
+      <div class="times">
+        <label class="field">
+          <span class="field-label"><i class="swatch swatch-mark"></i>Start</span>
+          <input id="start-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="time-format">
+          <span class="sub" id="time-format">m:ss.mmm or seconds</span>
+        </label>
+        <label class="field">
+          <span class="field-label"><i class="swatch swatch-mark"></i>End</span>
+          <input id="end-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="time-format">
+          <span class="sub" aria-hidden="true">&nbsp;</span>
+        </label>
+        <div class="field">
+          <span class="field-label"><i class="swatch swatch-tape"></i>Selection</span>
+          <output id="sel-dur" aria-live="polite">0:00.000</output>
+          <span class="sub" id="sel-frames"></span>
+        </div>
+        <div class="field">
+          <span class="field-label"><i class="swatch swatch-head"></i>Playhead</span>
+          <output id="pos-out">—</output>
+          <span class="sub" id="pos-sub">stopped</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn btn-play" id="play-btn" type="button"><span class="dot" aria-hidden="true"></span><span id="play-label">Preview selection</span></button>
+        <label class="toggle"><input type="checkbox" id="loop-input"> Loop</label>
+        <button class="btn" id="all-btn" type="button">Select all</button>
+        <div class="export-group">
+          <select id="depth-select" aria-label="WAV sample format">
+            <option value="pcm16">16-bit PCM</option>
+            <option value="pcm24">24-bit PCM</option>
+            <option value="f32">32-bit float</option>
+          </select>
+          <button class="btn btn-ink" id="export-btn" type="button">Download WAV</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="exported" id="exported" hidden>
+      <span>Last export: <b id="exported-name"></b> <span id="exported-size"></span></span>
+      <audio id="exported-audio" controls preload="metadata"></audio>
+    </div>
+  </section>
+
+  <p class="status" id="status" role="status" aria-live="polite"></p>
+</div>
+<div class="drop-veil" id="drop-veil" hidden><span>Release to load audio</span></div>
+
+<script>
+'use strict';
+
+/* ============================================================
+   Constants
+   ============================================================ */
+const MIN_SELECTION_SECONDS = 0.005;
+const NUDGE_SECONDS = 0.01;
+const NUDGE_BIG_SECONDS = 0.1;
+const DRAG_THRESHOLD_PX = 3;
+const RULER_CSS_PX = 24;
+const MAX_FILE_BYTES = 768 * 1024 * 1024;
+const MIN_RATE = 3000;
+const MAX_RATE = 768000;
+const DEMO = Object.freeze({
+  name: 'demo-tones',
+  rate: 44100,
+  toneSeconds: 2,
+  fadeSeconds: 0.012,
+  tones: Object.freeze([
+    { freq: 220, shape: 'sine', gain: 0.85 },
+    { freq: 440, shape: 'triangle', gain: 0.45 },
+    { freq: 880, shape: 'square', gain: 0.62 },
+  ]),
+});
+const TICK_STEPS = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+const ADTS_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+const MPEG_RATES = [44100, 48000, 32000];
+
+/* ============================================================
+   Pure helpers: time, math
+   ============================================================ */
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+function formatTime(seconds) {
+  const totalMs = Math.round(Math.max(0, seconds) * 1000);
+  const h = Math.floor(totalMs / 3600000);
+  const m = Math.floor((totalMs % 3600000) / 60000);
+  const s = ((totalMs % 60000) / 1000).toFixed(3).padStart(6, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+
+/** Accepts "12.5", "12.5s", "1:02.25", "1:02:03.5". Returns NaN when invalid. */
+function parseTime(text) {
+  const clean = String(text).trim().replace(/s$/i, '').trim();
+  if (!clean) return NaN;
+  const parts = clean.split(':');
+  if (parts.length > 3) return NaN;
+  const last = parts[parts.length - 1];
+  const headsValid = parts.slice(0, -1).every((p) => /^\d+$/.test(p));
+  if (!headsValid || !/^(\d+\.?\d*|\.\d+)$/.test(last)) return NaN;
+  return parts.reduce((acc, p) => acc * 60 + Number(p), 0);
+}
+
+function formatBytes(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(2)} MB`;
+}
+
+function channelLabel(n) {
+  if (n === 1) return 'mono';
+  if (n === 2) return 'stereo';
+  return `${n} channels`;
+}
+
+function normalizeSelection(sel, duration) {
+  const minLen = Math.min(MIN_SELECTION_SECONDS, duration);
+  const start = clamp(sel.start, 0, duration - minLen);
+  const end = clamp(sel.end, start + minLen, duration);
+  return { start, end };
+}
+
+/* ============================================================
+   Source sample-rate sniffing (so decoding keeps the original rate)
+   ============================================================ */
+const ascii = (b, o, n) => (o >= 0 && o + n <= b.length ? String.fromCharCode(...b.subarray(o, o + n)) : '');
+const validRate = (r) => (Number.isFinite(r) && r >= MIN_RATE && r <= MAX_RATE ? Math.round(r) : null);
+
+function id3End(b) {
+  if (ascii(b, 0, 3) !== 'ID3' || b.length < 10) return 0;
+  const size = ((b[6] & 0x7f) << 21) | ((b[7] & 0x7f) << 14) | ((b[8] & 0x7f) << 7) | (b[9] & 0x7f);
+  return 10 + size + (b[5] & 0x10 ? 10 : 0);
+}
+
+function riffRate(b, dv) {
+  for (let o = 12; o + 16 <= b.length;) {
+    const size = dv.getUint32(o + 4, true);
+    if (ascii(b, o, 4) === 'fmt ') return dv.getUint32(o + 12, true);
+    o += 8 + size + (size & 1);
+  }
+  return null;
+}
+
+function aiffRate(b, dv) {
+  for (let o = 12; o + 26 <= b.length;) {
+    const size = dv.getUint32(o + 4, false);
+    if (ascii(b, o, 4) === 'COMM') {
+      const exponent = dv.getUint16(o + 16, false) & 0x7fff;
+      const mantissa = dv.getUint32(o + 18, false) * 2 ** 32 + dv.getUint32(o + 22, false);
+      return mantissa * 2 ** (exponent - 16383 - 63);
+    }
+    o += 8 + size + (size & 1);
+  }
+  return null;
+}
+
+/** STREAMINFO body offset → 20-bit sample rate. */
+function flacStreamInfoRate(b, body) {
+  if (body + 13 > b.length) return null;
+  return (b[body + 10] << 12) | (b[body + 11] << 4) | (b[body + 12] >> 4);
+}
+
+function oggRate(b, dv) {
+  const packet = 27 + b[26];
+  if (ascii(b, packet, 7) === '\x01vorbis') return dv.getUint32(packet + 12, true);
+  if (ascii(b, packet, 8) === 'OpusHead') return 48000; // Opus always decodes at 48 kHz
+  if (ascii(b, packet, 5) === '\x7fFLAC') return flacStreamInfoRate(b, packet + 17);
+  return null;
+}
+
+function findAscii(b, needle, from, to) {
+  const first = needle.charCodeAt(0);
+  const end = Math.min(to, b.length - needle.length);
+  for (let i = Math.max(0, from); i <= end; i++) {
+    if (b[i] === first && ascii(b, i, needle.length) === needle) return i;
+  }
+  return -1;
+}
+
+function mp4Rate(b, dv) {
+  const windows = [[0, 4 << 20], [b.length - (4 << 20), b.length]];
+  for (const [from, to] of windows) {
+    if (findAscii(b, 'Opus', from, to) >= 0 && findAscii(b, 'dOps', from, to) >= 0) return 48000;
+    for (const entry of ['mp4a', 'alac', 'fLaC']) {
+      const at = findAscii(b, entry, from, to);
+      if (at >= 0 && at + 30 <= b.length) {
+        const rate = validRate(dv.getUint16(at + 28, false));
+        if (rate) return rate;
+      }
+    }
+  }
+  return null;
+}
+
+function mpegRate(b, start) {
+  const end = Math.min(b.length - 4, start + 256 * 1024);
+  for (let i = start; i < end; i++) {
+    if (b[i] !== 0xff || (b[i + 1] & 0xe0) !== 0xe0) continue;
+    const layer = (b[i + 1] >> 1) & 3;
+    const version = (b[i + 1] >> 3) & 3;
+    if (layer === 0 && (b[i + 1] & 0xf6) === 0xf0) {
+      const index = (b[i + 2] >> 2) & 0xf;
+      if (index < ADTS_RATES.length) return ADTS_RATES[index];
+      continue;
+    }
+    const bitrateIndex = b[i + 2] >> 4;
+    const rateIndex = (b[i + 2] >> 2) & 3;
+    if (layer === 0 || version === 1 || bitrateIndex === 0 || bitrateIndex === 15 || rateIndex === 3) continue;
+    const divisor = version === 3 ? 1 : version === 2 ? 2 : 4;
+    return MPEG_RATES[rateIndex] / divisor;
+  }
+  return null;
+}
+
+/** Best-effort: read the source sample rate from the container header. Returns null if unknown. */
+function sniffSampleRate(bytes) {
+  try {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const head = ascii(bytes, 0, 4);
+    if (head === 'RIFF' && ascii(bytes, 8, 4) === 'WAVE') return validRate(riffRate(bytes, dv));
+    if (head === 'FORM' && /^AIF[FC]$/.test(ascii(bytes, 8, 4))) return validRate(aiffRate(bytes, dv));
+    if (head === 'OggS') return validRate(oggRate(bytes, dv));
+    if (ascii(bytes, 4, 4) === 'ftyp') return validRate(mp4Rate(bytes, dv));
+    if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+      return findAscii(bytes, 'A_OPUS', 0, 64 * 1024) >= 0 ? 48000 : null;
+    }
+    const start = id3End(bytes);
+    if (ascii(bytes, start, 4) === 'fLaC') return validRate(flacStreamInfoRate(bytes, start + 8));
+    return validRate(mpegRate(bytes, start));
+  } catch (error) {
+    return null;
+  }
+}
+
+/* ============================================================
+   Audio: context, decoding, demo synthesis
+   ============================================================ */
+let audioContext = null;
+
+function getAudioContext() {
+  if (audioContext) return audioContext;
+  const Ctor = window.AudioContext || window.webkitAudioContext;
+  if (!Ctor) throw new Error('This browser does not support the Web Audio API.');
+  audioContext = new Ctor();
+  return audioContext;
+}
+
+async function decodeAtRate(arrayBuffer, rate) {
+  if (rate) {
+    try {
+      const offline = new OfflineAudioContext(1, 1, rate);
+      return { buffer: await offline.decodeAudioData(arrayBuffer.slice(0)), rateKnown: true };
+    } catch (error) {
+      /* Rate unsupported by this browser's OfflineAudioContext: fall back below. */
+    }
+  }
+  const buffer = await getAudioContext().decodeAudioData(arrayBuffer.slice(0));
+  return { buffer, rateKnown: false };
+}
+
+const SHAPES = Object.freeze({
+  sine: (p) => Math.sin(2 * Math.PI * p),
+  triangle: (p) => 4 * Math.abs(p - Math.floor(p + 0.5)) - 1,
+  square: (p) => [1, 3, 5, 7, 9].reduce((acc, k) => acc + Math.sin(2 * Math.PI * k * p) / k, 0) * (4 / Math.PI) * 0.85,
+});
+
+function createAudioBuffer(channels, length, sampleRate) {
+  try {
+    return new AudioBuffer({ numberOfChannels: channels, length, sampleRate });
+  } catch (error) {
+    return new OfflineAudioContext(channels, length, sampleRate).createBuffer(channels, length, sampleRate);
+  }
+}
+
+function makeDemoBuffer() {
+  const { rate, toneSeconds, fadeSeconds, tones } = DEMO;
+  const segment = rate * toneSeconds;
+  const fade = Math.round(fadeSeconds * rate);
+  const data = new Float32Array(segment * tones.length);
+  tones.forEach((tone, index) => {
+    const shape = SHAPES[tone.shape];
+    for (let n = 0; n < segment; n++) {
+      const envelope = Math.min(1, n / fade, (segment - 1 - n) / fade);
+      data[index * segment + n] = tone.gain * envelope * shape((tone.freq * n) / rate);
+    }
+  });
+  const buffer = createAudioBuffer(1, data.length, rate);
+  buffer.copyToChannel(data, 0);
+  return buffer;
+}
+
+/* ============================================================
+   WAV encoding
+   ============================================================ */
+const toInt = (s, neg, pos) => {
+  const v = Number.isFinite(s) ? clamp(s, -1, 1) : 0;
+  return Math.round(v < 0 ? v * neg : v * pos);
+};
+
+const WAV_FORMATS = Object.freeze({
+  pcm16: { tag: 1, bits: 16, write: (dv, o, s) => dv.setInt16(o, toInt(s, 0x8000, 0x7fff), true) },
+  pcm24: {
+    tag: 1,
+    bits: 24,
+    write: (dv, o, s) => {
+      const v = toInt(s, 0x800000, 0x7fffff);
+      dv.setUint8(o, v & 0xff);
+      dv.setUint8(o + 1, (v >> 8) & 0xff);
+      dv.setUint8(o + 2, (v >> 16) & 0xff);
+    },
+  },
+  f32: { tag: 3, bits: 32, write: (dv, o, s) => dv.setFloat32(o, Number.isFinite(s) ? s : 0, true) },
+});
+
+function writeWavHeader(dv, h) {
+  let o = 0;
+  const str = (s) => { for (const ch of s) dv.setUint8(o++, ch.charCodeAt(0)); };
+  const u16 = (v) => { dv.setUint16(o, v, true); o += 2; };
+  const u32 = (v) => { dv.setUint32(o, v, true); o += 4; };
+  str('RIFF'); u32(h.totalBytes - 8); str('WAVE');
+  str('fmt '); u32(h.isFloat ? 18 : 16);
+  u16(h.format.tag); u16(h.channels); u32(h.rate);
+  u32(h.rate * h.blockAlign); u16(h.blockAlign); u16(h.format.bits);
+  if (h.isFloat) { u16(0); str('fact'); u32(4); u32(h.frames); }
+  str('data'); u32(h.dataBytes);
+  return o;
+}
+
+/** Encode frames [from, to) of an AudioBuffer as WAV, keeping its sample rate and channel count. */
+function encodeWav(buffer, from, to, formatKey) {
+  const format = WAV_FORMATS[formatKey];
+  if (!format) throw new Error(`Unknown WAV format "${formatKey}".`);
+  const channels = buffer.numberOfChannels;
+  const frames = to - from;
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > buffer.length || frames < 1) {
+    throw new Error('The selection is empty or out of range.');
+  }
+  const bytesPerSample = format.bits / 8;
+  const blockAlign = channels * bytesPerSample;
+  const dataBytes = frames * blockAlign;
+  const isFloat = format.tag === 3;
+  const headerBytes = 12 + 8 + (isFloat ? 18 : 16) + (isFloat ? 12 : 0) + 8;
+  const totalBytes = headerBytes + dataBytes + (dataBytes & 1);
+  if (totalBytes - 8 > 0xffffffff) throw new Error('This selection is larger than the 4 GB WAV limit. Select a shorter range.');
+
+  const out = new ArrayBuffer(totalBytes);
+  const dv = new DataView(out);
+  let o = writeWavHeader(dv, { format, channels, rate: buffer.sampleRate, blockAlign, frames, dataBytes, totalBytes, isFloat });
+  const data = Array.from({ length: channels }, (_, c) => buffer.getChannelData(c));
+  for (let i = from; i < to; i++) {
+    for (let c = 0; c < channels; c++) {
+      format.write(dv, o, data[c][i]);
+      o += bytesPerSample;
+    }
+  }
+  return new Blob([out], { type: 'audio/wav' });
+}
+
+/* ============================================================
+   State (replaced immutably, never mutated in place)
+   ============================================================ */
+let state = Object.freeze({
+  buffer: null,
+  name: '',
+  rateKnown: true,
+  sel: { start: 0, end: 0 },
+  loop: false,
+  format: 'pcm16',
+  playback: null,
+  exportUrl: null,
+});
+
+function setState(patch) {
+  state = Object.freeze({ ...state, ...patch });
+  render();
+}
+
+/* ============================================================
+   DOM
+   ============================================================ */
+const $ = (id) => document.getElementById(id);
+const els = {
+  stage: $('stage'), canvas: $('wave'), empty: $('empty'),
+  shadeL: $('shade-l'), shadeR: $('shade-r'), sel: $('sel'), band: $('band'),
+  handleStart: $('handle-start'), handleEnd: $('handle-end'), playhead: $('playhead'),
+  meta: $('meta'), startInput: $('start-input'), endInput: $('end-input'),
+  selDur: $('sel-dur'), selFrames: $('sel-frames'), posOut: $('pos-out'), posSub: $('pos-sub'),
+  playBtn: $('play-btn'), playLabel: $('play-label'), loopInput: $('loop-input'),
+  allBtn: $('all-btn'), exportBtn: $('export-btn'), depthSelect: $('depth-select'),
+  exported: $('exported'), exportedName: $('exported-name'), exportedSize: $('exported-size'), exportedAudio: $('exported-audio'),
+  pickBtn: $('pick-btn'), demoBtn: $('demo-btn'), fileInput: $('file-input'),
+  dropzone: $('dropzone'), dropVeil: $('drop-veil'), status: $('status'),
+};
+
+function setStatus(message, tone = '') {
+  els.status.textContent = message;
+  els.status.className = `status${tone ? ` is-${tone}` : ''}`;
+}
+
+const pct = (t) => (state.buffer ? (t / state.buffer.duration) * 100 : 0);
+
+function renderOverlay() {
+  const { buffer, sel } = state;
+  const visible = Boolean(buffer);
+  [els.shadeL, els.shadeR, els.sel, els.handleStart, els.handleEnd].forEach((el) => { el.hidden = !visible; });
+  els.empty.hidden = visible;
+  if (!visible) return;
+  els.shadeL.style.width = `${pct(sel.start)}%`;
+  els.shadeR.style.width = `${100 - pct(sel.end)}%`;
+  els.sel.style.left = `${pct(sel.start)}%`;
+  els.sel.style.width = `${pct(sel.end) - pct(sel.start)}%`;
+  els.handleStart.style.left = `${pct(sel.start)}%`;
+  els.handleEnd.style.left = `${pct(sel.end)}%`;
+  updateSliderAria(els.handleStart, sel.start, 0, sel.end);
+  updateSliderAria(els.handleEnd, sel.end, sel.start, buffer.duration);
+}
+
+function updateSliderAria(el, value, min, max) {
+  el.setAttribute('aria-valuemin', min.toFixed(3));
+  el.setAttribute('aria-valuemax', max.toFixed(3));
+  el.setAttribute('aria-valuenow', value.toFixed(3));
+  el.setAttribute('aria-valuetext', formatTime(value));
+}
+
+let renderedMetaFor = null;
+
+function renderMeta() {
+  const { buffer, name, rateKnown } = state;
+  if (!buffer || renderedMetaFor === buffer) return;
+  renderedMetaFor = buffer;
+  const rateText = `${(buffer.sampleRate / 1000).toLocaleString(undefined, { maximumFractionDigits: 3 })} kHz`;
+  const note = rateKnown ? '' : '<span class="note">source rate unreadable · using browser decode rate</span>';
+  els.meta.innerHTML = '';
+  const strong = document.createElement('strong');
+  strong.textContent = name;
+  els.meta.append(strong);
+  [rateText, channelLabel(buffer.numberOfChannels), formatTime(buffer.duration)].forEach((text) => {
+    const span = document.createElement('span');
+    span.textContent = text;
+    els.meta.append(span);
+  });
+  if (note) els.meta.insertAdjacentHTML('beforeend', note);
+}
+
+function renderFields(force = false) {
+  const { buffer, sel } = state;
+  if (force || document.activeElement !== els.startInput) els.startInput.value = buffer ? formatTime(sel.start) : '';
+  if (force || document.activeElement !== els.endInput) els.endInput.value = buffer ? formatTime(sel.end) : '';
+  const len = buffer ? sel.end - sel.start : 0;
+  els.selDur.textContent = formatTime(len);
+  els.selFrames.textContent = buffer
+    ? `${(Math.round(sel.end * buffer.sampleRate) - Math.round(sel.start * buffer.sampleRate)).toLocaleString()} frames`
+    : '';
+}
+
+function renderControls() {
+  const { buffer, playback, loop, format } = state;
+  const disabled = !buffer;
+  [els.playBtn, els.allBtn, els.exportBtn, els.startInput, els.endInput, els.depthSelect].forEach((el) => { el.disabled = disabled; });
+  els.playBtn.classList.toggle('is-playing', Boolean(playback));
+  els.playLabel.textContent = playback ? 'Stop preview' : 'Preview selection';
+  els.loopInput.checked = loop;
+  els.depthSelect.value = format;
+  els.playhead.hidden = !playback;
+  if (!playback) {
+    els.posOut.textContent = '—';
+    els.posSub.textContent = 'stopped';
+  }
+}
+
+function render() {
+  renderOverlay();
+  renderMeta();
+  renderFields();
+  renderControls();
+}
+
+/* ============================================================
+   Waveform drawing
+   ============================================================ */
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+function tickLabel(t, decimals) {
+  const minutes = Math.floor(t / 60 + 1e-9);
+  const seconds = Math.max(0, t - minutes * 60).toFixed(decimals);
+  return minutes ? `${minutes}:${seconds.padStart(decimals ? decimals + 3 : 2, '0')}` : `${seconds}s`;
+}
+
+function drawRuler(g, width, height, duration, dpr) {
+  const pxPerSec = width / duration;
+  const step = TICK_STEPS.find((s) => s * pxPerSec >= 76 * dpr) ?? TICK_STEPS[TICK_STEPS.length - 1];
+  const decimals = step >= 1 ? 0 : step >= 0.1 && step !== 0.25 ? 1 : step >= 0.01 ? 2 : 3;
+  g.fillStyle = 'rgba(240, 227, 196, 0.06)';
+  g.fillRect(0, 0, width, height);
+  g.fillStyle = 'rgba(240, 227, 196, 0.55)';
+  g.font = `${10 * dpr}px ${cssVar('--mono')}`;
+  g.textBaseline = 'middle';
+  const count = Math.floor(duration / step + 1e-9);
+  for (let i = 0; i <= count; i++) {
+    const t = i * step;
+    const x = Math.round(t * pxPerSec);
+    g.fillRect(x, height - 8 * dpr, dpr, 8 * dpr);
+    for (let k = 1; k < 4; k++) {
+      const mx = Math.round((t + (k * step) / 4) * pxPerSec);
+      if (mx < width) g.fillRect(mx, height - 4 * dpr, dpr, 4 * dpr);
+    }
+    if (x + 40 * dpr < width) g.fillText(tickLabel(t, decimals), x + 4 * dpr, height / 2 - dpr);
+  }
+  g.fillRect(0, height - dpr, width, dpr);
+}
+
+function drawLane(g, data, top, height, width, dpr, label) {
+  const mid = top + height / 2;
+  const amp = (height / 2) * 0.88;
+  const spp = data.length / width;
+  g.fillStyle = 'rgba(240, 227, 196, 0.14)';
+  g.fillRect(0, Math.round(mid), width, dpr);
+  g.fillStyle = cssVar('--wave');
+  for (let x = 0; x < width; x++) {
+    const from = Math.floor(x * spp);
+    const to = Math.min(data.length, Math.max(from + 1, Math.floor((x + 1) * spp)));
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = from; i < to; i++) {
+      const v = data[i];
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    if (hi < lo) continue;
+    const y1 = mid - clamp(hi, -1, 1) * amp;
+    const y2 = mid - clamp(lo, -1, 1) * amp;
+    g.fillRect(x, y1, 1, Math.max(dpr, y2 - y1));
+  }
+  if (label) {
+    g.fillStyle = 'rgba(240, 227, 196, 0.45)';
+    g.font = `600 ${10 * dpr}px ${cssVar('--mono')}`;
+    g.textBaseline = 'top';
+    g.fillText(label, 6 * dpr, top + 6 * dpr);
+  }
+}
+
+function drawWaveform() {
+  const { canvas } = els;
+  const dpr = window.devicePixelRatio || 1;
+  const cssW = canvas.clientWidth;
+  const cssH = canvas.clientHeight;
+  if (!cssW || !cssH) return;
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  const g = canvas.getContext('2d');
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  const { buffer } = state;
+  if (!buffer) return;
+  const ruler = Math.round(RULER_CSS_PX * dpr);
+  drawRuler(g, canvas.width, ruler, buffer.duration, dpr);
+  const lanes = buffer.numberOfChannels;
+  const laneH = (canvas.height - ruler) / lanes;
+  const names = lanes === 2 ? ['L', 'R'] : null;
+  for (let c = 0; c < lanes; c++) {
+    const label = lanes > 1 ? (names ? names[c] : `CH ${c + 1}`) : '';
+    drawLane(g, buffer.getChannelData(c), ruler + c * laneH, laneH, canvas.width, dpr, label);
+  }
+}
+
+/* ============================================================
+   Loading audio
+   ============================================================ */
+function loadBuffer(buffer, name, rateKnown) {
+  stopPreview();
+  setState({ buffer, name, rateKnown, sel: { start: 0, end: buffer.duration } });
+  drawWaveform();
+}
+
+function loadDemo() {
+  try {
+    loadBuffer(makeDemoBuffer(), DEMO.name, true);
+    setStatus('Demo loaded: 220 Hz sine, 440 Hz triangle, 880 Hz square, two seconds each.', 'ok');
+  } catch (error) {
+    setStatus(`Could not build the demo: ${error.message}`, 'error');
+  }
+}
+
+function looksLikeAudio(file) {
+  return file.type.startsWith('audio/') || file.type === 'video/webm' || file.type === 'video/mp4' || file.type === ''
+    || /\.(wav|wave|mp3|flac|ogg|oga|opus|m4a|aac|aif|aiff|aifc|webm|mp4|caf)$/i.test(file.name);
+}
+
+async function loadFile(file) {
+  if (!file) return;
+  if (!looksLikeAudio(file)) {
+    setStatus(`"${file.name}" doesn't look like an audio file.`, 'error');
+    return;
+  }
+  if (file.size === 0) {
+    setStatus(`"${file.name}" is empty.`, 'error');
+    return;
+  }
+  if (file.size > MAX_FILE_BYTES) {
+    setStatus(`"${file.name}" is ${formatBytes(file.size)}. Files over ${formatBytes(MAX_FILE_BYTES)} are too large to edit in a browser tab.`, 'error');
+    return;
+  }
+  setStatus(`Decoding "${file.name}"…`);
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    const rate = sniffSampleRate(new Uint8Array(arrayBuffer));
+    const { buffer, rateKnown } = await decodeAtRate(arrayBuffer, rate);
+    if (!buffer.length) throw new Error('The file decoded to zero samples.');
+    loadBuffer(buffer, file.name, rateKnown);
+    setStatus(`Loaded "${file.name}".`, 'ok');
+  } catch (error) {
+    setStatus(`Couldn't decode "${file.name}". Your browser may not support this format. (${error.message || 'decode error'})`, 'error');
+  }
+}
+
+/* ============================================================
+   Selection editing
+   ============================================================ */
+/** Returns true when the selection actually changed. */
+function setSelection(next) {
+  if (!state.buffer) return false;
+  const sel = normalizeSelection(next, state.buffer.duration);
+  if (sel.start === state.sel.start && sel.end === state.sel.end) return false;
+  clearInputErrors();
+  setState({ sel });
+  return true;
+}
+
+function clearInputErrors() {
+  els.startInput.classList.remove('is-invalid');
+  els.endInput.classList.remove('is-invalid');
+  if (els.status.classList.contains('is-error')) setStatus('');
+}
+
+function timeAtClientX(clientX) {
+  const rect = els.stage.getBoundingClientRect();
+  return clamp((clientX - rect.left) / rect.width, 0, 1) * state.buffer.duration;
+}
+
+function moveEdge(edge, t) {
+  const { sel } = state;
+  const minLen = Math.min(MIN_SELECTION_SECONDS, state.buffer.duration);
+  return edge === 'start'
+    ? setSelection({ start: Math.min(t, sel.end - minLen), end: sel.end })
+    : setSelection({ start: sel.start, end: Math.max(t, sel.start + minLen) });
+}
+
+let drag = null;
+
+function beginDrag(event) {
+  if (!state.buffer || event.button > 0) return;
+  const handle = event.target.closest('.handle');
+  const t = timeAtClientX(event.clientX);
+  const base = { pointerId: event.pointerId, x0: event.clientX, moved: false, wasPlaying: Boolean(state.playback) };
+  if (handle) {
+    drag = { ...base, mode: 'edge', edge: handle.dataset.edge, el: handle };
+    handle.classList.add('is-active');
+    handle.focus({ preventScroll: true });
+  } else if (event.target === els.band) {
+    drag = { ...base, mode: 'move', offset: t - state.sel.start, length: state.sel.end - state.sel.start };
+  } else {
+    drag = { ...base, mode: 'create', anchor: t };
+  }
+  els.stage.setPointerCapture(event.pointerId);
+  event.preventDefault();
+}
+
+function continueDrag(event) {
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  if (!drag.moved && Math.abs(event.clientX - drag.x0) < DRAG_THRESHOLD_PX) return;
+  if (!drag.moved) {
+    drag = { ...drag, moved: true };
+    if (state.playback) stopPreview();
+  }
+  const t = timeAtClientX(event.clientX);
+  if (drag.mode === 'edge') moveEdge(drag.edge, t);
+  else if (drag.mode === 'move') {
+    const start = clamp(t - drag.offset, 0, state.buffer.duration - drag.length);
+    setSelection({ start, end: start + drag.length });
+  } else {
+    setSelection({ start: Math.min(drag.anchor, t), end: Math.max(drag.anchor, t) });
+  }
+}
+
+function endDrag(event) {
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const finished = drag;
+  drag = null;
+  if (finished.el) finished.el.classList.remove('is-active');
+  if (els.stage.hasPointerCapture(event.pointerId)) els.stage.releasePointerCapture(event.pointerId);
+  if (finished.moved && finished.wasPlaying) startPreview();
+}
+
+function onHandleKey(event) {
+  if (!state.buffer) return;
+  const edge = event.currentTarget.dataset.edge;
+  const current = state.sel[edge];
+  const step = event.shiftKey ? NUDGE_BIG_SECONDS : NUDGE_SECONDS;
+  const targets = {
+    ArrowLeft: current - step, ArrowDown: current - step,
+    ArrowRight: current + step, ArrowUp: current + step,
+    Home: 0, End: state.buffer.duration,
+  };
+  if (!(event.key in targets)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (moveEdge(edge, targets[event.key])) restartIfPlaying();
+}
+
+function commitTimeInputs(event) {
+  if (!state.buffer) return;
+  const start = parseTime(els.startInput.value);
+  const end = parseTime(els.endInput.value);
+  const duration = state.buffer.duration;
+  const problem = !Number.isFinite(start) ? ['start', 'Start time isn\'t a valid time. Use m:ss.mmm or seconds.']
+    : !Number.isFinite(end) ? ['end', 'End time isn\'t a valid time. Use m:ss.mmm or seconds.']
+    : start >= end ? [event.target === els.startInput ? 'start' : 'end', 'Start must be before end.']
+    : end > duration + 0.0005 ? ['end', `End can't be past the end of the audio (${formatTime(duration)}).`]
+    : null;
+  els.startInput.classList.toggle('is-invalid', Boolean(problem && problem[0] === 'start'));
+  els.endInput.classList.toggle('is-invalid', Boolean(problem && problem[0] === 'end'));
+  if (problem) {
+    setStatus(problem[1], 'error');
+    return;
+  }
+  setStatus('');
+  const changed = setSelection({ start, end: Math.min(end, duration) });
+  renderFields(true);
+  if (changed) restartIfPlaying();
+}
+
+function revertInvalidInput(event) {
+  if (!event.target.classList.contains('is-invalid')) return;
+  event.target.classList.remove('is-invalid');
+  renderFields();
+}
+
+/* ============================================================
+   Preview playback
+   ============================================================ */
+let rafId = 0;
+
+function stopPreview() {
+  const { playback } = state;
+  cancelAnimationFrame(rafId);
+  if (!playback) return;
+  playback.source.onended = null;
+  try { playback.source.stop(); } catch (error) { /* already stopped */ }
+  playback.source.disconnect();
+  setState({ playback: null });
+}
+
+async function startPreview() {
+  const { buffer, sel, loop } = state;
+  if (!buffer) return;
+  stopPreview();
+  try {
+    const ctx = getAudioContext();
+    if (ctx.state === 'suspended') await ctx.resume();
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    if (loop) {
+      source.loop = true;
+      source.loopStart = sel.start;
+      source.loopEnd = sel.end;
+      source.start(0, sel.start);
+    } else {
+      source.start(0, sel.start, sel.end - sel.start);
+    }
+    source.onended = () => { if (state.playback && state.playback.source === source) stopPreview(); };
+    setState({ playback: { source, startedAt: ctx.currentTime, start: sel.start, end: sel.end, loop } });
+    tickPlayhead();
+  } catch (error) {
+    setStatus(`Playback failed: ${error.message}`, 'error');
+  }
+}
+
+function restartIfPlaying() {
+  if (state.playback) startPreview();
+}
+
+function tickPlayhead() {
+  const { playback } = state;
+  if (!playback || !audioContext) return;
+  const latency = audioContext.outputLatency || 0;
+  const elapsed = Math.max(0, audioContext.currentTime - playback.startedAt - latency);
+  const length = playback.end - playback.start;
+  const position = playback.loop ? playback.start + (elapsed % length) : Math.min(playback.end, playback.start + elapsed);
+  els.playhead.style.left = `${pct(position)}%`;
+  els.posOut.textContent = formatTime(position);
+  els.posSub.textContent = `${formatTime(position - playback.start)} into selection`;
+  rafId = requestAnimationFrame(tickPlayhead);
+}
+
+function togglePreview() {
+  if (state.playback) stopPreview();
+  else startPreview();
+}
+
+/* ============================================================
+   Export
+   ============================================================ */
+function exportFileName() {
+  const base = (state.name || 'audio').replace(/\.[^.]+$/, '').replace(/[^\w\-. ]+/g, '_').trim() || 'audio';
+  const s = state.sel.start.toFixed(3);
+  const e = state.sel.end.toFixed(3);
+  return `${base}_${s}s-${e}s.wav`;
+}
+
+function exportSelection() {
+  const { buffer, sel, format } = state;
+  if (!buffer) return;
+  try {
+    const from = clamp(Math.round(sel.start * buffer.sampleRate), 0, buffer.length - 1);
+    const to = clamp(Math.round(sel.end * buffer.sampleRate), from + 1, buffer.length);
+    const blob = encodeWav(buffer, from, to, format);
+    const name = exportFileName();
+    if (state.exportUrl) URL.revokeObjectURL(state.exportUrl);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setState({ exportUrl: url });
+    els.exportedName.textContent = name;
+    els.exportedSize.textContent = `(${formatBytes(blob.size)}, ${buffer.sampleRate} Hz, ${channelLabel(buffer.numberOfChannels)})`;
+    els.exportedAudio.src = url;
+    els.exported.hidden = false;
+    setStatus(`Saved ${name}. You can also play it back below the editor.`, 'ok');
+  } catch (error) {
+    setStatus(`Export failed: ${error.message}`, 'error');
+  }
+}
+
+/* ============================================================
+   Drag-and-drop files
+   ============================================================ */
+let dragDepth = 0;
+const hasFiles = (event) => Array.from(event.dataTransfer?.types || []).includes('Files');
+
+function showVeil(show) {
+  els.dropVeil.hidden = !show;
+  els.dropzone.classList.toggle('is-over', show);
+}
+
+window.addEventListener('dragenter', (event) => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  dragDepth += 1;
+  showVeil(true);
+});
+window.addEventListener('dragover', (event) => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+});
+window.addEventListener('dragleave', (event) => {
+  if (!hasFiles(event)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) showVeil(false);
+});
+window.addEventListener('drop', (event) => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  dragDepth = 0;
+  showVeil(false);
+  const [file] = event.dataTransfer.files;
+  if (event.dataTransfer.files.length > 1) setStatus('Several files dropped; loading the first one.');
+  loadFile(file);
+});
+
+/* ============================================================
+   Wiring
+   ============================================================ */
+els.pickBtn.addEventListener('click', () => els.fileInput.click());
+els.fileInput.addEventListener('change', () => {
+  const [file] = els.fileInput.files;
+  loadFile(file);
+  els.fileInput.value = '';
+});
+els.demoBtn.addEventListener('click', loadDemo);
+
+els.stage.addEventListener('pointerdown', beginDrag);
+els.stage.addEventListener('pointermove', continueDrag);
+els.stage.addEventListener('pointerup', endDrag);
+els.stage.addEventListener('pointercancel', endDrag);
+[els.handleStart, els.handleEnd].forEach((h) => h.addEventListener('keydown', onHandleKey));
+
+[els.startInput, els.endInput].forEach((input) => {
+  input.addEventListener('change', commitTimeInputs);
+  input.addEventListener('keydown', (event) => { if (event.key === 'Enter') commitTimeInputs(event); });
+  input.addEventListener('blur', revertInvalidInput);
+});
+
+els.playBtn.addEventListener('click', togglePreview);
+els.loopInput.addEventListener('change', () => {
+  setState({ loop: els.loopInput.checked });
+  restartIfPlaying();
+});
+els.allBtn.addEventListener('click', () => {
+  if (state.buffer && setSelection({ start: 0, end: state.buffer.duration })) restartIfPlaying();
+});
+els.depthSelect.addEventListener('change', () => setState({ format: els.depthSelect.value }));
+els.exportBtn.addEventListener('click', exportSelection);
+
+document.addEventListener('keydown', (event) => {
+  if (event.code !== 'Space' && event.key !== ' ') return;
+  const tag = event.target.tagName;
+  if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'AUDIO'].includes(tag) || event.target.isContentEditable) return;
+  if (!state.buffer) return;
+  event.preventDefault();
+  togglePreview();
+});
+
+let resizeFrame = 0;
+new ResizeObserver(() => {
+  cancelAnimationFrame(resizeFrame);
+  resizeFrame = requestAnimationFrame(drawWaveform);
+}).observe(els.stage);
+
+render();
+loadDemo();
+</script>
+</body>
+</html>

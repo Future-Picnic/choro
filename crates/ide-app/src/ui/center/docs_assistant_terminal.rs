@@ -99,7 +99,8 @@ impl CenterArea {
         let model = record.model;
         let selected_id = record.external_model_id.clone();
         let effort = record.effort;
-        let supported_efforts = model.efforts();
+        let supported_efforts = record.supported_efforts();
+        let model_label = record.external_model_label.clone().unwrap_or_else(|| model.label().to_string());
         let runtime_locked = can_resume || session.as_ref().is_some_and(|(_, _, exited)| !*exited);
         let center = cx.entity().clone();
         let relative_doc_path = doc.relative_path.clone();
@@ -129,72 +130,31 @@ impl CenterArea {
                             .child(title),
                     )
                     .child(
-                        Button::new("doc-assistant-terminal-provider")
-                            .ghost()
-                            .xsmall()
-                            .compact()
-                            .label(provider.label())
+                        crate::ui::style::ghost_button_compact("doc-assistant-terminal-provider", provider.label())
                             .dropdown_caret(true)
                             .disabled(runtime_locked)
                             .dropdown_menu({
                                 let center = center.clone();
                                 let relative = relative_doc_path.clone();
-                                move |menu, window, _| {
-                                    menu.item(
-                                        PopupMenuItem::new("Claude")
-                                            .checked(provider == AgentKind::Claude)
-                                            .on_click(window.listener_for(&center, {
-                                                let relative = relative.clone();
-                                                move |this: &mut Self, _, _, cx| {
-                                                    this.doc_assistants.update(
-                                                        cx,
-                                                        |assistants, cx| {
-                                                            assistants.update_runtime(
-                                                                project,
-                                                                &relative,
-                                                                AgentKind::Claude,
-                                                                AgentModel::default_for(
-                                                                    AgentKind::Claude,
-                                                                ),
-                                                                effort,
-                                                                cx,
-                                                            )
-                                                        },
-                                                    );
-                                                }
-                                            })),
-                                    )
-                                    .item(
-                                        PopupMenuItem::new("Codex")
-                                            .checked(provider == AgentKind::Codex)
-                                            .on_click(window.listener_for(&center, {
-                                                let relative = relative.clone();
-                                                move |this: &mut Self, _, _, cx| {
-                                                    this.doc_assistants.update(
-                                                        cx,
-                                                        |assistants, cx| {
-                                                            assistants.update_runtime(
-                                                                project,
-                                                                &relative,
-                                                                AgentKind::Codex,
-                                                                AgentModel::default_for(
-                                                                    AgentKind::Codex,
-                                                                ),
-                                                                effort,
-                                                                cx,
-                                                            )
-                                                        },
-                                                    );
-                                                }
-                                            })),
-                                    )
+                                move |mut menu, window, _| {
+                                    for candidate in AgentKind::ALL.into_iter().filter(|provider| provider.is_visible_in_picker()) {
+                                        let relative = relative.clone();
+                                        menu = menu.item(PopupMenuItem::new(candidate.label())
+                                            .checked(provider == candidate)
+                                            .on_click(window.listener_for(&center, move |this: &mut Self, _, _, cx| {
+                                                this.doc_assistants.update(cx, |assistants, cx| {
+                                                    assistants.update_runtime(project, &relative, candidate, AgentModel::default_for(candidate), effort, cx);
+                                                });
+                                            })));
+                                    }
+                                    menu
                                 }
                             }),
                     )
                     .child(
                         crate::ui::style::ghost_button_compact(
                             "doc-assistant-terminal-model",
-                            model.label(),
+                            model_label,
                         )
                         .dropdown_caret(true)
                         .disabled(runtime_locked)
@@ -216,7 +176,7 @@ impl CenterArea {
                                     let relative = relative.clone();
                                     menu = menu.item(
                                         crate::ui::model_favorites::model_menu_item(
-                                            candidate.label().to_string(),
+                                            candidate.menu_label(),
                                             key,
                                             candidate.matches(provider, model, selected_id.as_deref()),
                                             workspace.clone(),
@@ -230,6 +190,8 @@ impl CenterArea {
                                                         cx,
                                                         |assistants, cx| {
                                                             match &candidate {
+                                                                crate::state::model_catalog::ModelChoice::Gemini(model) => assistants.update_gemini_model(project, &relative, Some(model.id.clone()), Some(model.name.clone()), cx),
+                                                                crate::state::model_catalog::ModelChoice::BuiltIn(AgentKind::Gemini, AgentModel::GeminiDefault) => assistants.update_gemini_model(project, &relative, None, None, cx),
                                                                 crate::state::model_catalog::ModelChoice::Codex(model) => assistants.update_codex_model(project, &relative, Some(model), effort, cx),
                                                                 crate::state::model_catalog::ModelChoice::OpenCode(model) => assistants.update_external_model(project, &relative, model.id.clone(), model.name.clone(), model.variants.clone(), effort, cx),
                                                                 crate::state::model_catalog::ModelChoice::BuiltIn(provider, model) if *provider == AgentKind::Codex => assistants.update_codex_model(project, &relative, None, effort, cx),

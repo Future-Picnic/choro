@@ -10,11 +10,16 @@ pub enum ModelFavorite {
     BuiltIn(AgentModel),
     OpenCode(String),
     Codex(String),
+    Gemini(String),
 }
 
 impl ModelFavorite {
     pub fn new(model: AgentModel, external_id: Option<&str>) -> Self {
-        if model == AgentModel::CodexDefault && external_id.is_some() {
+        if model == AgentModel::GeminiDefault && external_id.is_some() {
+            AgentModel::models_for(crate::AgentKind::Gemini).iter()
+                .find(|known| known.cli_value() == external_id).map(|known| Self::BuiltIn(*known))
+                .unwrap_or_else(|| Self::Gemini(external_id.unwrap().to_string()))
+        } else if model == AgentModel::CodexDefault && external_id.is_some() {
             AgentModel::models_for(crate::AgentKind::Codex).iter()
                 .find(|known| known.cli_value() == external_id).map(|known| Self::BuiltIn(*known))
                 .unwrap_or_else(|| Self::Codex(external_id.unwrap().to_string()))
