@@ -637,6 +637,8 @@ impl CenterArea {
                     };
                     agents.update_codex_model(agent_id, Some(&selected), effort, cx);
                 }
+            } else if provider == AgentKind::Gemini {
+                agents.update_gemini_model(agent_id, external_model_id.clone(), external_model_label.clone(), cx);
             } else if provider == AgentKind::OpenCode {
                 if let (Some(id), Some(label)) =
                     (external_model_id.clone(), external_model_label.clone())

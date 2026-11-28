@@ -106,7 +106,7 @@ impl DocAssistantRecord {
     }
 
     pub fn model_cli_value(&self) -> Option<&str> {
-        if self.provider == AgentKind::OpenCode || (self.provider == AgentKind::Codex && self.external_model_id.is_some()) {
+        if self.provider == AgentKind::OpenCode || (matches!(self.provider, AgentKind::Codex | AgentKind::Gemini) && self.external_model_id.is_some()) {
             self.external_model_id.as_deref()
         } else {
             self.model.cli_value()
@@ -114,7 +114,7 @@ impl DocAssistantRecord {
     }
 
     pub fn supported_efforts(&self) -> Vec<AgentEffort> {
-        if self.provider == AgentKind::OpenCode || (self.provider == AgentKind::Codex && self.external_model_id.is_some()) {
+        if self.provider == AgentKind::OpenCode || (matches!(self.provider, AgentKind::Codex | AgentKind::Gemini) && self.external_model_id.is_some()) {
             AgentEffort::supported_variants(&self.external_model_variants)
         } else {
             self.model.efforts()
@@ -313,8 +313,8 @@ pub fn quick_action_prompt(relative_doc_path: &Path, action: &str) -> String {
 pub fn start_command(record: &DocAssistantRecord, prompt: &str) -> String {
     match record.provider {
         AgentKind::Gemini => format!(
-            "agy --model {} --mode plan --prompt-interactive {}",
-            shell_quote(record.model.cli_value().unwrap_or("gemini-3.8-flash-medium")),
+            "agy{} --mode plan --prompt-interactive {}",
+            record.model_cli_value().map(|model| format!(" --model {}", shell_quote(model))).unwrap_or_default(),
             shell_quote(prompt),
         ),
         AgentKind::Claude => format!(

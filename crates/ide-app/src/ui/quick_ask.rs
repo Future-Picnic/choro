@@ -525,20 +525,16 @@ impl QuickAskPanel {
                 if !provider.is_visible_in_picker() {
                     continue;
                 }
-                choices.extend(workspace.read(cx).model_choices_for(provider, &path).iter().map(|choice| choice.selection()));
+                choices.extend(workspace.read(cx).model_choices_for(provider, &path));
             }
             let choices = crate::ui::model_favorites::grouped_choices(
                 choices,
                 &workspace.read(cx).favorite_models,
-                |agent| {
-                    ide_core::model_favorites::ModelFavorite::new(
-                        agent.model,
-                        agent.external_model_id.as_deref(),
-                    )
-                },
+                |choice| choice.favorite_key(),
             );
             let mut previous_provider = None;
-            for (heading, candidate, key) in choices {
+            for (heading, choice, key) in choices {
+                let candidate = choice.selection();
                 if let Some(heading) = heading {
                     menu = menu.item(PopupMenuItem::label(heading));
                 } else if previous_provider.is_some_and(|provider| provider != candidate.provider) {
@@ -549,7 +545,7 @@ impl QuickAskPanel {
                 let label = format!(
                     "{} · {}",
                     candidate.provider.label(),
-                    candidate.model_label()
+                    choice.menu_label()
                 );
                 menu = menu.item(
                     crate::ui::model_favorites::model_menu_item(

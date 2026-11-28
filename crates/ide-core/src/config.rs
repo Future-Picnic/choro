@@ -485,7 +485,7 @@ impl GenerationAgent {
         match provider {
             AgentKind::Gemini => Self {
                 provider,
-                model: AgentModel::Gemini38FlashMedium,
+                model: AgentModel::GeminiDefault,
                 external_model_id: None,
                 external_model_label: None,
             },
@@ -513,12 +513,12 @@ impl GenerationAgent {
     pub fn model_label(&self) -> &str {
         self.external_model_label
             .as_deref()
-            .filter(|_| self.provider == AgentKind::OpenCode || (self.provider == AgentKind::Codex && self.model == AgentModel::CodexDefault))
+            .filter(|_| self.provider == AgentKind::OpenCode || (self.provider == AgentKind::Gemini && self.model == AgentModel::GeminiDefault) || (self.provider == AgentKind::Codex && self.model == AgentModel::CodexDefault))
             .unwrap_or_else(|| self.model.label())
     }
 
     pub fn model_cli_value(&self) -> Option<&str> {
-        if self.provider == AgentKind::OpenCode || (self.provider == AgentKind::Codex && self.model == AgentModel::CodexDefault && self.external_model_id.is_some()) {
+        if self.provider == AgentKind::OpenCode || (self.provider == AgentKind::Gemini && self.model == AgentModel::GeminiDefault && self.external_model_id.is_some()) || (self.provider == AgentKind::Codex && self.model == AgentModel::CodexDefault && self.external_model_id.is_some()) {
             self.external_model_id.as_deref()
         } else {
             self.model.cli_value()
@@ -531,7 +531,7 @@ impl GenerationAgent {
         {
             return Self::for_provider(self.provider);
         }
-        if self.provider != AgentKind::OpenCode && !(self.provider == AgentKind::Codex && self.model == AgentModel::CodexDefault) {
+        if self.provider != AgentKind::OpenCode && !(self.provider == AgentKind::Gemini && self.model == AgentModel::GeminiDefault) && !(self.provider == AgentKind::Codex && self.model == AgentModel::CodexDefault) {
             self.external_model_id = None;
             self.external_model_label = None;
         }
@@ -573,7 +573,7 @@ impl NewAgentDefaults {
         if !self.model.belongs_to(self.provider) {
             return Self::for_provider(self.provider);
         }
-        if self.provider != AgentKind::OpenCode && !(self.provider == AgentKind::Codex && self.model == AgentModel::CodexDefault) {
+        if self.provider != AgentKind::OpenCode && !(self.provider == AgentKind::Gemini && self.model == AgentModel::GeminiDefault) && !(self.provider == AgentKind::Codex && self.model == AgentModel::CodexDefault) {
             self.external_model_id = None;
             self.external_model_label = None;
         }

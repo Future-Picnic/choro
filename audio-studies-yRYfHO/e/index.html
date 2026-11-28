@@ -1,0 +1,1839 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Offcut — local audio trimmer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23121418'/%3E%3Crect x='11' y='8' width='18' height='24' fill='%23ffb020' opacity='.25'/%3E%3Cg fill='%23ffb020'%3E%3Crect x='14' y='13' width='2.5' height='14' rx='1'/%3E%3Crect x='18.75' y='10' width='2.5' height='20' rx='1'/%3E%3Crect x='23.5' y='15' width='2.5' height='10' rx='1'/%3E%3C/g%3E%3Crect x='10' y='7' width='2' height='26' rx='1' fill='%23fff4d6'/%3E%3Crect x='28' y='7' width='2' height='26' rx='1' fill='%23fff4d6'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --paper: #e6e1d5;
+    --deck: #f6f2e9;
+    --ink: #17181b;
+    --ink-soft: #55565c;
+    --rule: #d3ccbc;
+    --screen: #121418;
+    --screen-bed: #1a1d23;
+    --screen-text: #d5d8de;
+    --screen-dim: #8a91a0;
+    --wave-off: #4f5766;
+    --amber: #ffb020;
+    --amber-fill: rgba(255, 176, 32, 0.17);
+    --handle: #fff4d6;
+    --play: #4be3c8;
+    --danger: #a8231b;
+    --ok: #1d6b4f;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --stage-height: 236px;
+    --control-height: 48px;
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--paper);
+    color: var(--ink);
+    font: 15px/1.45 var(--sans);
+    -webkit-tap-highlight-color: transparent;
+  }
+  button, input, select { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+
+  .app {
+    max-width: 1000px;
+    margin: 0 auto;
+    padding: 28px 24px 40px;
+    display: grid;
+    gap: 18px;
+  }
+
+  /* ---------- Masthead ---------- */
+  .masthead {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px 28px;
+    flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand__mark { width: 44px; height: 44px; flex: none; }
+  .brand h1 {
+    margin: 0;
+    font-size: 26px;
+    line-height: 1;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+  }
+  .brand p { margin: 5px 0 0; color: var(--ink-soft); font-size: 13.5px; }
+  .source { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .source__hint { margin: 0; color: var(--ink-soft); font-size: 13.5px; }
+  .source__hint strong { color: var(--ink); font-weight: 650; }
+  .source__actions { display: flex; gap: 8px; }
+
+  /* ---------- Buttons ---------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    min-height: var(--control-height);
+    padding: 0 18px;
+    border: 1.5px solid var(--ink);
+    border-radius: 10px;
+    background: transparent;
+    font-weight: 650;
+    font-size: 15px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.12s, transform 0.06s;
+  }
+  .btn:hover { background: rgba(23, 24, 27, 0.07); }
+  .btn:active { transform: translateY(1px); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn svg { width: 16px; height: 16px; flex: none; }
+  .btn--small { min-height: 44px; padding: 0 14px; font-size: 14px; }
+  .btn--play { background: var(--ink); color: var(--deck); min-width: 136px; }
+  .btn--play:hover { background: #2b2d33; }
+  .btn--play svg { color: var(--play); }
+  .btn--play .icon-stop, .btn--play.is-playing .icon-play { display: none; }
+  .btn--play.is-playing .icon-stop { display: block; }
+  .btn--save { background: var(--amber); border-color: var(--ink); }
+  .btn--save:hover { background: #ffbe45; }
+  .btn[aria-pressed="true"] { background: var(--ink); color: var(--deck); }
+  .btn[aria-pressed="true"] svg { color: var(--play); }
+  :where(.btn, .step, select, .handle):focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+
+  /* ---------- Unit: screen + deck ---------- */
+  .unit {
+    border-radius: 18px;
+    overflow: hidden;
+    border: 1px solid rgba(23, 24, 27, 0.16);
+    box-shadow: 0 22px 44px -26px rgba(48, 36, 12, 0.5);
+  }
+  .screen { background: var(--screen); color: var(--screen-text); }
+  .screen__bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    flex-wrap: wrap;
+    padding: 14px 22px 4px;
+  }
+  .file {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: 600 13.5px var(--mono);
+    color: var(--handle);
+  }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 0; padding: 0; list-style: none; }
+  .chips li {
+    padding: 2px 9px;
+    border: 1px solid #343944;
+    border-radius: 999px;
+    font: 500 12px var(--mono);
+    color: var(--screen-dim);
+    white-space: nowrap;
+  }
+
+  .stage {
+    position: relative;
+    height: var(--stage-height);
+    cursor: crosshair;
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+  /* Handles: cream bars with an outward grip. */
+  .handle {
+    position: absolute;
+    left: 0;
+    top: var(--lanes-top, 14px);
+    bottom: var(--ruler-height, 26px);
+    width: 0;
+    z-index: 3;
+    cursor: ew-resize;
+    touch-action: none;
+  }
+  .handle::before { content: ""; position: absolute; top: 0; bottom: 0; width: 44px; }
+  .handle--start::before { right: -10px; }
+  .handle--end::before { left: -10px; }
+  .handle__line { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--handle); }
+  .handle--start .handle__line { right: 0; }
+  .handle--end .handle__line { left: 0; }
+  .handle__grip {
+    position: absolute;
+    top: 50%;
+    width: 18px;
+    height: 46px;
+    margin-top: -23px;
+    background: var(--handle);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+    transition: height 0.12s, margin-top 0.12s;
+  }
+  .handle--start .handle__grip { right: 0; border-radius: 9px 0 0 9px; }
+  .handle--end .handle__grip { left: 0; border-radius: 0 9px 9px 0; }
+  .handle__grip::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 2px;
+    height: 16px;
+    margin: -8px 0 0 -3px;
+    border-radius: 1px;
+    background: var(--screen);
+    box-shadow: 4px 0 0 var(--screen);
+  }
+  .handle:hover .handle__grip, .handle.is-dragging .handle__grip { height: 58px; margin-top: -29px; background: #fff; }
+  .handle.is-dragging .handle__line { background: #fff; }
+  .handle:focus-visible { outline: none; }
+  .handle:focus-visible .handle__grip { box-shadow: 0 0 0 2px var(--screen), 0 0 0 4px #fff; }
+
+  /* Playhead: mint line with a cap, taller than the handles. */
+  .playhead {
+    position: absolute;
+    left: 0;
+    top: 2px;
+    bottom: calc(var(--ruler-height, 26px) - 8px);
+    width: 0;
+    z-index: 4;
+    pointer-events: none;
+  }
+  .playhead::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    bottom: 0;
+    left: -1px;
+    width: 2px;
+    background: var(--play);
+    box-shadow: 0 0 8px rgba(75, 227, 200, 0.65);
+  }
+  .playhead::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -7px;
+    border-left: 7px solid transparent;
+    border-right: 7px solid transparent;
+    border-top: 10px solid var(--play);
+  }
+
+  .screen__foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 18px;
+    flex-wrap: wrap;
+    padding: 6px 22px 14px;
+    font-size: 12.5px;
+    color: var(--screen-dim);
+  }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; margin: 0; padding: 0; list-style: none; }
+  .legend li { display: inline-flex; align-items: center; gap: 7px; }
+  .legend i { display: inline-block; flex: none; }
+  .legend .key-selection { width: 16px; height: 11px; background: rgba(255, 176, 32, 0.35); border-block: 2px solid var(--amber); }
+  .legend .key-handle { width: 5px; height: 13px; border-radius: 2px; background: var(--handle); }
+  .legend .key-playhead { border-inline: 5px solid transparent; border-top: 8px solid var(--play); }
+  .position { font: 500 12.5px var(--mono); white-space: nowrap; }
+  .position output { color: var(--play); font-weight: 600; }
+
+  /* ---------- Deck ---------- */
+  .deck { background: var(--deck); padding: 20px 22px 22px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .range { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.15fr); gap: 14px; align-items: stretch; }
+  .field__label, .tile__label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--ink-soft);
+  }
+  .stepper {
+    display: flex;
+    height: var(--control-height);
+    border: 1.5px solid var(--ink);
+    border-radius: 10px;
+    background: #fffdf8;
+    overflow: hidden;
+  }
+  .stepper input {
+    flex: 1;
+    min-width: 0;
+    padding: 0 2px;
+    border: 0;
+    background: transparent;
+    text-align: center;
+    font: 600 17px var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .stepper input:focus-visible { outline: 2px solid var(--ink); outline-offset: -5px; border-radius: 8px; }
+  .stepper input[aria-invalid="true"] { color: var(--danger); background: rgba(168, 35, 27, 0.09); }
+  .step {
+    flex: none;
+    width: 42px;
+    border: 0;
+    background: transparent;
+    font-size: 21px;
+    font-weight: 500;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .step:hover { background: rgba(23, 24, 27, 0.08); }
+  .step:focus-visible { outline-offset: -4px; border-radius: 8px; }
+  .step:disabled, .stepper input:disabled { opacity: 0.45; }
+
+  .tile {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 8px 16px;
+    border-radius: 10px;
+    background: var(--amber);
+  }
+  .tile__label { margin-bottom: 1px; color: rgba(23, 24, 27, 0.72); }
+  .tile__row { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
+  .tile__value { font: 700 27px/1.15 var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+  .tile__frames { font: 500 12px var(--mono); color: rgba(23, 24, 27, 0.72); }
+
+  .actions { display: flex; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
+  .transport, .export { display: flex; gap: 10px; }
+  .select {
+    height: var(--control-height);
+    padding: 0 38px 0 14px;
+    border: 1.5px solid var(--ink);
+    border-radius: 10px;
+    background: #fffdf8 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2317181b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 14px center / 11px;
+    font-weight: 600;
+    font-size: 15px;
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+  }
+  .select:disabled { opacity: 0.45; }
+  .summary { margin: -6px 0 0; font: 500 12.5px var(--mono); color: var(--ink-soft); text-align: right; }
+
+  /* ---------- Status + tips ---------- */
+  .status { margin: 0; min-height: 1.45em; font-size: 14px; color: var(--ink-soft); }
+  .status[data-tone="error"] { color: var(--danger); font-weight: 600; }
+  .status[data-tone="ok"] { color: var(--ok); font-weight: 600; }
+  .status[data-tone="caution"] { color: #7a4b00; font-weight: 600; }
+  .tips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 20px;
+    margin: 0;
+    padding: 14px 0 0;
+    border-top: 1px solid var(--rule);
+    list-style: none;
+    font-size: 13px;
+    color: var(--ink-soft);
+  }
+  kbd {
+    display: inline-block;
+    min-width: 22px;
+    padding: 1px 6px;
+    border: 1px solid #b9b2a2;
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    background: var(--deck);
+    font: 600 11.5px var(--mono);
+    color: var(--ink);
+    text-align: center;
+  }
+  @media (hover: none) and (pointer: coarse) { .tips .needs-keys { display: none; } }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* ---------- Drop veil ---------- */
+  .veil {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: grid;
+    place-items: center;
+    padding: 18px;
+    background: rgba(18, 20, 24, 0.86);
+    pointer-events: none;
+  }
+  .veil__box {
+    width: 100%;
+    height: 100%;
+    display: grid;
+    place-items: center;
+    border: 3px dashed var(--amber);
+    border-radius: 22px;
+    color: var(--handle);
+    font-size: clamp(22px, 5vw, 34px);
+    font-weight: 750;
+    letter-spacing: -0.02em;
+    text-align: center;
+  }
+
+  /* ---------- Narrow screens ---------- */
+  @media (max-width: 720px) {
+    :root { --stage-height: 188px; }
+    .app { padding: 18px 12px 28px; gap: 14px; }
+    .masthead { align-items: stretch; flex-direction: column; }
+    .source { flex-direction: column; align-items: stretch; gap: 8px; }
+    .source__actions .btn { flex: 1; }
+    .screen__bar { padding-top: 12px; }
+    .deck { padding: 16px 12px 18px; gap: 14px; }
+    .range { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 10px; }
+    .tile { grid-column: 1 / -1; padding: 10px 14px; }
+    .actions { flex-direction: column; }
+    .transport .btn--play { flex: 1; }
+    .export .select { flex: 1; min-width: 0; padding: 0 32px 0 12px; background-position: right 12px center; }
+    .export .btn--save { flex: 1.15; }
+    .summary { margin-top: -4px; text-align: left; }
+    .step { width: 36px; }
+    .stepper input { font-size: 16px; }
+  }
+  @media (max-width: 400px) {
+    .btn { padding: 0 12px; }
+    .btn--play { min-width: 110px; }
+    .transport { gap: 8px; }
+    .step { width: 34px; }
+  }
+  @media (max-width: 370px) {
+    .range { grid-template-columns: minmax(0, 1fr); }
+    .transport { display: grid; grid-template-columns: 1fr 1fr; }
+    .transport .btn--play { grid-column: 1 / -1; }
+    .export { flex-direction: column; }
+    .export .select, .export .btn--save { flex: none; width: 100%; }
+    .step { width: 48px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<main class="app">
+  <header class="masthead">
+    <div class="brand">
+      <svg class="brand__mark" viewBox="0 0 40 40" aria-hidden="true">
+        <rect width="40" height="40" rx="10" fill="#121418"/>
+        <g fill="#4f5766"><rect x="5" y="17" width="2.5" height="6" rx="1"/><rect x="32.5" y="16" width="2.5" height="8" rx="1"/></g>
+        <rect x="11" y="8" width="18" height="24" fill="#ffb020" opacity=".2"/>
+        <g fill="#ffb020"><rect x="14" y="13" width="2.5" height="14" rx="1"/><rect x="18.75" y="10" width="2.5" height="20" rx="1"/><rect x="23.5" y="15" width="2.5" height="10" rx="1"/></g>
+        <rect x="10" y="7" width="2" height="26" rx="1" fill="#fff4d6"/><rect x="28" y="7" width="2" height="26" rx="1" fill="#fff4d6"/>
+      </svg>
+      <div>
+        <h1>Offcut</h1>
+        <p>Trim audio in this tab. Nothing is uploaded.</p>
+      </div>
+    </div>
+    <div class="source">
+      <p class="source__hint"><strong>Drop an audio file</strong> anywhere, or</p>
+      <div class="source__actions">
+        <button type="button" class="btn btn--small" id="pickButton">Choose file…</button>
+        <button type="button" class="btn btn--small" id="demoButton">Load demo</button>
+      </div>
+      <input type="file" id="fileInput" hidden accept="audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.mp4,.aac,.aif,.aiff,.webm">
+    </div>
+  </header>
+
+  <section class="unit" aria-label="Trimmer">
+    <div class="screen">
+      <div class="screen__bar">
+        <span class="file" id="fileName">No audio loaded</span>
+        <ul class="chips" aria-label="Source format">
+          <li id="chipDuration">–</li>
+          <li id="chipRate">–</li>
+          <li id="chipChannels">–</li>
+        </ul>
+      </div>
+      <div class="stage" id="stage">
+        <canvas id="waveform" role="img" aria-label="Waveform of the loaded audio"></canvas>
+        <div class="handle handle--start" id="handleStart" role="slider" tabindex="0" aria-label="Selection start" aria-orientation="horizontal">
+          <span class="handle__line"></span><span class="handle__grip"></span>
+        </div>
+        <div class="handle handle--end" id="handleEnd" role="slider" tabindex="0" aria-label="Selection end" aria-orientation="horizontal">
+          <span class="handle__line"></span><span class="handle__grip"></span>
+        </div>
+        <div class="playhead" id="playhead" aria-hidden="true"></div>
+      </div>
+      <div class="screen__foot">
+        <ul class="legend" aria-label="Legend">
+          <li><i class="key-selection"></i>Selection</li>
+          <li><i class="key-handle"></i>Handles</li>
+          <li><i class="key-playhead"></i>Playhead</li>
+        </ul>
+        <span class="position">Playhead <output id="positionOutput">0:00.000</output></span>
+      </div>
+    </div>
+
+    <div class="deck">
+      <div class="range">
+        <div class="field">
+          <label class="field__label" for="startInput">Start</label>
+          <div class="stepper">
+            <button type="button" class="step" data-nudge="start" data-direction="-1" aria-label="Move start 10 milliseconds earlier">−</button>
+            <input id="startInput" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="timeHelp">
+            <button type="button" class="step" data-nudge="start" data-direction="1" aria-label="Move start 10 milliseconds later">+</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field__label" for="endInput">End</label>
+          <div class="stepper">
+            <button type="button" class="step" data-nudge="end" data-direction="-1" aria-label="Move end 10 milliseconds earlier">−</button>
+            <input id="endInput" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="timeHelp">
+            <button type="button" class="step" data-nudge="end" data-direction="1" aria-label="Move end 10 milliseconds later">+</button>
+          </div>
+        </div>
+        <div class="tile" aria-live="off">
+          <span class="tile__label">Selection length</span>
+          <div class="tile__row">
+            <span class="tile__value" id="lengthValue">0.000 s</span>
+            <span class="tile__frames" id="lengthFrames">0 samples</span>
+          </div>
+        </div>
+      </div>
+      <span class="visually-hidden" id="timeHelp">Type seconds such as 75.5, or minutes and seconds such as 1:15.5.</span>
+
+      <div class="actions">
+        <div class="transport">
+          <button type="button" class="btn btn--play" id="previewButton">
+            <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 1.8v12.4a.6.6 0 0 0 .92.5l9.6-6.2a.6.6 0 0 0 0-1L4.42 1.3a.6.6 0 0 0-.92.5z" fill="currentColor"/></svg>
+            <svg class="icon-stop" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.6" fill="currentColor"/></svg>
+            <span id="previewLabel">Preview</span>
+          </button>
+          <button type="button" class="btn" id="loopButton" aria-pressed="false">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.2 1.2l2.6 2.6-2.6 2.6M2.2 7.4V6.3a2.5 2.5 0 0 1 2.5-2.5h9M4.8 14.8l-2.6-2.6 2.6-2.6M13.8 8.6v1.1a2.5 2.5 0 0 1-2.5 2.5h-9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Loop
+          </button>
+          <button type="button" class="btn" id="selectAllButton">Select all</button>
+        </div>
+        <div class="export">
+          <label class="visually-hidden" for="formatSelect">WAV bit depth</label>
+          <select class="select" id="formatSelect">
+            <option value="pcm16">16-bit PCM</option>
+            <option value="pcm24">24-bit PCM</option>
+            <option value="float32">32-bit float</option>
+          </select>
+          <button type="button" class="btn btn--save" id="downloadButton">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v8.6M4.2 6.6L8 10.4l3.8-3.8M2.2 13.8h11.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Download WAV
+          </button>
+        </div>
+      </div>
+      <p class="summary" id="exportSummary"></p>
+    </div>
+  </section>
+
+  <p class="status" id="status" role="status"></p>
+
+  <ul class="tips">
+    <li class="needs-keys"><kbd>Space</kbd> preview or stop</li>
+    <li class="needs-keys"><kbd>I</kbd> <kbd>O</kbd> trim start or end to the playhead while previewing</li>
+    <li class="needs-keys"><kbd>←</kbd> <kbd>→</kbd> nudge a focused handle (<kbd>Shift</kbd> coarse, <kbd>Alt</kbd> fine)</li>
+    <li class="needs-keys">Drag across the waveform to mark a new range</li>
+    <li>Click or tap inside the range to play from that point</li>
+  </ul>
+</main>
+
+<div class="veil" id="dropVeil" hidden><div class="veil__box">Drop to load this audio</div></div>
+
+<script>
+'use strict';
+
+/* ============================================================
+   Constants
+   ============================================================ */
+const GUTTER_PX = 22;          // room on each side of the track for handle grips
+const LANES_TOP_PX = 14;       // space above the waveform for the playhead cap
+const RULER_HEIGHT_PX = 26;
+const MIN_TICK_GAP_PX = 72;
+const DRAG_THRESHOLD_PX = 4;
+const TAP_SLOP_PX = 10;
+const MIN_SELECTION_SECONDS = 0.001;
+const NUDGE_SECONDS = Object.freeze({ fine: 0.001, normal: 0.01, coarse: 0.1, page: 1 });
+const FALLBACK_SAMPLE_RATE = 48000;
+const MPEG_SCAN_BYTES = 131072;
+const WEBM_SCAN_BYTES = 8192;
+const TICK_STEPS = Object.freeze([0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600]);
+const COMMON_SAMPLE_RATES = Object.freeze([8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000, 176400, 192000]);
+
+const WAV_FORMATS = Object.freeze({
+  pcm16: Object.freeze({ label: '16-bit PCM', bytes: 2, float: false }),
+  pcm24: Object.freeze({ label: '24-bit PCM', bytes: 3, float: false }),
+  float32: Object.freeze({ label: '32-bit float', bytes: 4, float: true }),
+});
+const WAV_CHANNEL_MASKS = Object.freeze({ 3: 0x7, 4: 0x33, 5: 0x37, 6: 0x3f, 7: 0x13f, 8: 0x63f });
+
+const DEMO = Object.freeze({
+  name: 'demo-tones.wav',
+  sampleRate: 44100,
+  toneSeconds: 2,
+  fadeSeconds: 0.012,
+  selection: Object.freeze([2, 4]),
+  tones: Object.freeze([
+    { hz: 330, left: 1, right: 0.45, level: () => 0.6 },                          // low, steady, leans left
+    { hz: 440, left: 1, right: 1, level: (p) => 0.2 + 0.6 * p },                  // middle, swelling, centred
+    { hz: 660, left: 0.45, right: 1, level: (p) => 0.8 * Math.exp(-1.6 * p) },    // high, fading, leans right
+  ]),
+});
+
+/* ============================================================
+   Pure helpers: time, text
+   ============================================================ */
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+
+function formatTime(seconds) {
+  const totalMs = Math.max(0, Math.round(seconds * 1000));
+  const ms = totalMs % 1000;
+  const totalSeconds = (totalMs - ms) / 1000;
+  const s = totalSeconds % 60;
+  const totalMinutes = (totalSeconds - s) / 60;
+  const m = totalMinutes % 60;
+  const h = (totalMinutes - m) / 60;
+  const tail = `${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${tail}` : `${m}:${tail}`;
+}
+
+/** Accepts "75.5", "1:15.5", "1:02:03.25", a decimal comma, and a trailing "s". Returns NaN when unreadable. */
+function parseTime(text) {
+  const cleaned = String(text).trim().replace(/,/g, '.').replace(/\s*s$/i, '');
+  if (!/^(\d+:){0,2}\d*\.?\d*$/.test(cleaned) || !/\d/.test(cleaned)) return NaN;
+  return cleaned.split(':').map(Number).reduce((total, part) => total * 60 + part, 0);
+}
+
+function formatTick(seconds, step) {
+  const decimals = step >= 1 ? 0 : step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3;
+  const full = formatTime(seconds);
+  return decimals === 0 ? full.slice(0, -4) : full.slice(0, full.length - (3 - decimals));
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(bytes < 10485760 ? 2 : 1)} MB`;
+}
+
+const formatRate = (rate) => `${Math.round(rate).toLocaleString('en-US')} Hz`;
+const describeChannels = (count) => (count === 1 ? 'Mono' : count === 2 ? 'Stereo' : `${count} channels`);
+
+function exportFileName(sourceName, startSeconds, endSeconds) {
+  const stem = sourceName.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '') || 'audio';
+  return `${stem}_${startSeconds.toFixed(3)}-${endSeconds.toFixed(3)}s.wav`;
+}
+
+/* ============================================================
+   WAV encoding
+   ============================================================ */
+/** Scales by 2^(bits-1), the inverse of how PCM is decoded, so integer sources survive a trim bit-for-bit. */
+function toPcm(sample, scale) {
+  const value = Math.round(sample * scale);
+  if (value >= scale) return scale - 1;
+  if (value < -scale) return -scale;
+  return value || 0;
+}
+
+const SAMPLE_WRITERS = Object.freeze({
+  pcm16: (view, offset, sample) => view.setInt16(offset, toPcm(sample, 0x8000), true),
+  pcm24: (view, offset, sample) => {
+    const value = toPcm(sample, 0x800000);
+    view.setUint8(offset, value & 0xff);
+    view.setUint8(offset + 1, (value >> 8) & 0xff);
+    view.setUint8(offset + 2, (value >> 16) & 0xff);
+  },
+  float32: (view, offset, sample) => view.setFloat32(offset, sample, true),
+});
+
+function wavLayout(channelCount, frames, spec) {
+  const blockAlign = channelCount * spec.bytes;
+  const dataBytes = frames * blockAlign;
+  const extensible = channelCount > 2;
+  const fmtBytes = extensible ? 40 : spec.float ? 18 : 16;
+  const factBytes = spec.float ? 12 : 0;
+  const headerBytes = 12 + 8 + fmtBytes + factBytes + 8;
+  const totalBytes = headerBytes + dataBytes + (dataBytes % 2);
+  return { blockAlign, dataBytes, extensible, fmtBytes, headerBytes, totalBytes };
+}
+
+function writeWavHeader(view, { channelCount, sampleRate, frames, spec, layout }) {
+  let cursor = 0;
+  const text = (value) => { for (const char of value) view.setUint8(cursor++, char.charCodeAt(0)); };
+  const u16 = (value) => { view.setUint16(cursor, value, true); cursor += 2; };
+  const u32 = (value) => { view.setUint32(cursor, value, true); cursor += 4; };
+  const formatTag = spec.float ? 3 : 1;
+  const bits = spec.bytes * 8;
+
+  text('RIFF'); u32(layout.totalBytes - 8); text('WAVE');
+  text('fmt '); u32(layout.fmtBytes);
+  u16(layout.extensible ? 0xfffe : formatTag); u16(channelCount);
+  u32(sampleRate); u32(sampleRate * layout.blockAlign); u16(layout.blockAlign); u16(bits);
+  if (layout.extensible) {
+    u16(22); u16(bits); u32(WAV_CHANNEL_MASKS[channelCount] || 0);
+    u32(formatTag); u16(0x0000); u16(0x0010);
+    [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71].forEach((byte) => view.setUint8(cursor++, byte));
+  } else if (spec.float) {
+    u16(0);
+  }
+  if (spec.float) { text('fact'); u32(4); u32(frames); }
+  text('data'); u32(layout.dataBytes);
+  return cursor;
+}
+
+/** Encodes frames [startFrame, endFrame) of the given channel arrays as a WAV file. */
+function encodeWav({ channels, sampleRate, startFrame, endFrame, format }) {
+  const spec = WAV_FORMATS[format];
+  if (!spec) throw new Error(`Unknown WAV format: ${format}`);
+  const channelCount = channels.length;
+  const frames = endFrame - startFrame;
+  if (channelCount < 1 || !(frames >= 1)) throw new RangeError('EMPTY_SELECTION');
+  const layout = wavLayout(channelCount, frames, spec);
+  if (layout.totalBytes - 8 > 0xffffffff) throw new RangeError('WAV_TOO_LARGE');
+
+  const output = new ArrayBuffer(layout.totalBytes);
+  const view = new DataView(output);
+  const write = SAMPLE_WRITERS[format];
+  let cursor = writeWavHeader(view, { channelCount, sampleRate: Math.round(sampleRate), frames, spec, layout });
+  for (let frame = startFrame; frame < endFrame; frame++) {
+    for (let channel = 0; channel < channelCount; channel++) {
+      write(view, cursor, channels[channel][frame]);
+      cursor += spec.bytes;
+    }
+  }
+  return output;
+}
+
+/* ============================================================
+   Source sample-rate detection
+   decodeAudioData resamples to its context's rate, so the file's
+   own rate is read from its header first and the decode context is
+   opened at that rate. That keeps the export at the source rate.
+   ============================================================ */
+const ascii = (bytes, offset, length) => String.fromCharCode(...bytes.subarray(offset, offset + length));
+const u16le = (b, o) => b[o] | (b[o + 1] << 8);
+const u16be = (b, o) => (b[o] << 8) | b[o + 1];
+const u32be = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
+const u32le = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+
+function sniffWav(bytes) {
+  let pos = 12;
+  while (pos + 8 <= bytes.length) {
+    const size = u32le(bytes, pos + 4);
+    if (ascii(bytes, pos, 4) === 'fmt ') return u32le(bytes, pos + 12);
+    pos += 8 + size + (size % 2);
+  }
+  return null;
+}
+
+function readExtended80(bytes, offset) {
+  const exponent = ((bytes[offset] & 0x7f) << 8) | bytes[offset + 1];
+  const mantissa = u32be(bytes, offset + 2) * 2 ** 32 + u32be(bytes, offset + 6);
+  return mantissa === 0 ? 0 : mantissa * 2 ** (exponent - 16383 - 63);
+}
+
+function sniffAiff(bytes) {
+  let pos = 12;
+  while (pos + 8 <= bytes.length) {
+    const size = u32be(bytes, pos + 4);
+    if (ascii(bytes, pos, 4) === 'COMM') return readExtended80(bytes, pos + 16);
+    pos += 8 + size + (size % 2);
+  }
+  return null;
+}
+
+function sniffFlac(bytes, offset) {
+  return (bytes[offset + 18] << 12) | (bytes[offset + 19] << 4) | (bytes[offset + 20] >> 4);
+}
+
+function sniffOgg(bytes) {
+  const payload = 27 + bytes[26];
+  if (bytes[payload] === 1 && ascii(bytes, payload + 1, 6) === 'vorbis') return u32le(bytes, payload + 12);
+  if (ascii(bytes, payload, 8) === 'OpusHead') return 48000; // Opus always decodes at 48 kHz
+  return null;
+}
+
+function* mp4Boxes(bytes, from, to) {
+  let pos = from;
+  while (pos + 8 <= to) {
+    let size = u32be(bytes, pos);
+    let header = 8;
+    if (size === 1) {
+      if (pos + 16 > to) return;
+      size = u32be(bytes, pos + 8) * 2 ** 32 + u32be(bytes, pos + 12);
+      header = 16;
+    } else if (size === 0) {
+      size = to - pos;
+    }
+    if (size < header || pos + size > to) return;
+    yield { type: ascii(bytes, pos + 4, 4), start: pos + header, end: pos + size };
+    pos += size;
+  }
+}
+
+function findBox(bytes, parent, type) {
+  for (const box of mp4Boxes(bytes, parent.start, parent.end)) if (box.type === type) return box;
+  return null;
+}
+
+function mp4TrackRate(bytes, mdia) {
+  const mdhd = findBox(bytes, mdia, 'mdhd');
+  const timescale = mdhd ? u32be(bytes, mdhd.start + (bytes[mdhd.start] === 1 ? 20 : 12)) : 0;
+  if (COMMON_SAMPLE_RATES.includes(timescale)) return timescale;
+  const stsd = ['minf', 'stbl', 'stsd'].reduce((box, type) => box && findBox(bytes, box, type), mdia);
+  const entryRate = stsd && stsd.end - stsd.start >= 44 ? u16be(bytes, stsd.start + 40) : 0;
+  return entryRate || timescale || null;
+}
+
+function sniffMp4(bytes) {
+  const moov = findBox(bytes, { start: 0, end: bytes.length }, 'moov');
+  if (!moov) return null;
+  for (const trak of mp4Boxes(bytes, moov.start, moov.end)) {
+    const mdia = trak.type === 'trak' ? findBox(bytes, trak, 'mdia') : null;
+    const hdlr = mdia && findBox(bytes, mdia, 'hdlr');
+    if (hdlr && ascii(bytes, hdlr.start + 8, 4) === 'soun') return mp4TrackRate(bytes, mdia);
+  }
+  return null;
+}
+
+function sniffWebm(bytes) {
+  const head = bytes.subarray(0, Math.min(bytes.length, WEBM_SCAN_BYTES));
+  if (ascii(head, 0, head.length).includes('A_OPUS')) return 48000;
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  for (let i = 0; i + 10 <= head.length; i++) {
+    if (head[i] !== 0xb5) continue; // SamplingFrequency element
+    const rate = head[i + 1] === 0x88 ? view.getFloat64(i + 2) : head[i + 1] === 0x84 ? view.getFloat32(i + 2) : NaN;
+    if (COMMON_SAMPLE_RATES.includes(rate)) return rate;
+  }
+  return null;
+}
+
+function id3Length(bytes) {
+  if (ascii(bytes, 0, 3) !== 'ID3') return 0;
+  const size = ((bytes[6] & 0x7f) << 21) | ((bytes[7] & 0x7f) << 14) | ((bytes[8] & 0x7f) << 7) | (bytes[9] & 0x7f);
+  return 10 + size + (bytes[5] & 0x10 ? 10 : 0);
+}
+
+const MPEG_BITRATES = Object.freeze({
+  v1l1: [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
+  v1l2: [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
+  v1l3: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+  v2l1: [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256],
+  v2l23: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+});
+const ADTS_RATES = Object.freeze([96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]);
+
+/** Parses an MPEG audio (MP3 family) or ADTS (AAC) frame header. Returns null when the bytes are not a header. */
+function parseMpegHeader(bytes, pos) {
+  if (pos + 6 > bytes.length || bytes[pos] !== 0xff || (bytes[pos + 1] & 0xe0) !== 0xe0) return null;
+  const b1 = bytes[pos + 1];
+  const b2 = bytes[pos + 2];
+  const layerBits = (b1 >> 1) & 3;
+  if (layerBits === 0) {
+    if ((b1 & 0xf0) !== 0xf0) return null;
+    const sampleRate = ADTS_RATES[(b2 >> 2) & 0xf];
+    const frameLength = ((bytes[pos + 3] & 3) << 11) | (bytes[pos + 4] << 3) | (bytes[pos + 5] >> 5);
+    return sampleRate && frameLength > 7 ? { sampleRate, frameLength } : null;
+  }
+  const versionBits = (b1 >> 3) & 3;
+  const bitrateIndex = b2 >> 4;
+  const rateIndex = (b2 >> 2) & 3;
+  if (versionBits === 1 || bitrateIndex === 0 || bitrateIndex === 15 || rateIndex === 3) return null;
+  const isV1 = versionBits === 3;
+  const sampleRate = [44100, 48000, 32000][rateIndex] >> (isV1 ? 0 : versionBits === 2 ? 1 : 2);
+  const table = layerBits === 3 ? (isV1 ? 'v1l1' : 'v2l1') : isV1 ? (layerBits === 2 ? 'v1l2' : 'v1l3') : 'v2l23';
+  const bitrate = MPEG_BITRATES[table][bitrateIndex] * 1000;
+  const padding = (b2 >> 1) & 1;
+  const frameLength = layerBits === 3
+    ? (Math.floor((12 * bitrate) / sampleRate) + padding) * 4
+    : Math.floor(((layerBits === 1 && !isV1 ? 72 : 144) * bitrate) / sampleRate) + padding;
+  return { sampleRate, frameLength };
+}
+
+function sniffMpeg(bytes, from) {
+  const limit = Math.min(bytes.length - 4, from + MPEG_SCAN_BYTES);
+  for (let pos = from; pos < limit; pos++) {
+    const header = parseMpegHeader(bytes, pos);
+    if (!header) continue;
+    const nextPos = pos + header.frameLength;
+    if (nextPos + 6 > bytes.length) return header.sampleRate;
+    const next = parseMpegHeader(bytes, nextPos);
+    if (next && next.sampleRate === header.sampleRate) return header.sampleRate;
+  }
+  return null;
+}
+
+function detectSampleRate(bytes) {
+  if (bytes.length < 28) return null;
+  const magic = ascii(bytes, 0, 4);
+  if ((magic === 'RIFF' || magic === 'RF64') && ascii(bytes, 8, 4) === 'WAVE') return sniffWav(bytes);
+  if (magic === 'FORM') return sniffAiff(bytes);
+  if (magic === 'OggS') return sniffOgg(bytes);
+  if (ascii(bytes, 4, 4) === 'ftyp') return sniffMp4(bytes);
+  if (magic === '\x1aE\xdf\xa3') return sniffWebm(bytes);
+  const audioStart = id3Length(bytes);
+  if (ascii(bytes, audioStart, 4) === 'fLaC') return sniffFlac(bytes, audioStart);
+  return sniffMpeg(bytes, audioStart);
+}
+
+/** Returns the file's native sample rate in Hz, or null when it cannot be read from the header. */
+function sniffSampleRate(bytes) {
+  try {
+    const rate = detectSampleRate(bytes);
+    return Number.isFinite(rate) && rate >= 3000 && rate <= 768000 ? Math.round(rate) : null;
+  } catch (error) {
+    return null; // a malformed header only means the rate is unknown
+  }
+}
+
+/* ============================================================
+   Uncompressed WAV / AIFF reader
+   Plain PCM files are read directly: the samples stay exact at any
+   sample rate, and AIFF loads even in browsers without an AIFF
+   decoder. Anything else goes to the browser's decoder.
+   ============================================================ */
+const AIFF_CODINGS = Object.freeze({
+  NONE: { kind: 'int', littleEndian: false },
+  twos: { kind: 'int', littleEndian: false },
+  in24: { kind: 'int', littleEndian: false },
+  in32: { kind: 'int', littleEndian: false },
+  sowt: { kind: 'int', littleEndian: true },
+  fl32: { kind: 'float', littleEndian: false },
+  FL32: { kind: 'float', littleEndian: false },
+  fl64: { kind: 'float', littleEndian: false },
+  FL64: { kind: 'float', littleEndian: false },
+});
+
+const PCM_READERS = Object.freeze({
+  int1: (view, offset, littleEndian, unsigned) => (unsigned ? view.getUint8(offset) - 128 : view.getInt8(offset)) / 128,
+  int2: (view, offset, littleEndian) => view.getInt16(offset, littleEndian) / 32768,
+  int3: (view, offset, littleEndian) => (littleEndian
+    ? (view.getInt8(offset + 2) << 16) | view.getUint16(offset, true)
+    : (view.getInt8(offset) << 16) | view.getUint16(offset + 1, false)) / 8388608,
+  int4: (view, offset, littleEndian) => view.getInt32(offset, littleEndian) / 2147483648,
+  float4: (view, offset, littleEndian) => view.getFloat32(offset, littleEndian),
+  float8: (view, offset, littleEndian) => view.getFloat64(offset, littleEndian),
+});
+
+function readWavDescriptor(bytes) {
+  let format = null;
+  let pos = 12;
+  while (pos + 8 <= bytes.length) {
+    const id = ascii(bytes, pos, 4);
+    const size = u32le(bytes, pos + 4);
+    const body = pos + 8;
+    if (id === 'fmt ' && size >= 16) {
+      const tag = u16le(bytes, body);
+      const codec = tag === 0xfffe && size >= 26 ? u16le(bytes, body + 24) : tag;
+      const channelCount = u16le(bytes, body + 2);
+      format = {
+        kind: codec === 1 ? 'int' : codec === 3 ? 'float' : null,
+        channelCount,
+        sampleRate: u32le(bytes, body + 4),
+        bytesPerSample: u16le(bytes, body + 12) / channelCount,
+      };
+    } else if (id === 'data' && format) {
+      const available = bytes.length - body;
+      const dataBytes = size === 0 || size > available ? available : size;
+      return { ...format, littleEndian: true, unsigned8: true, dataOffset: body, dataBytes };
+    }
+    pos = body + size + (size % 2);
+  }
+  return null;
+}
+
+function readAiffDescriptor(bytes) {
+  const isAifc = ascii(bytes, 8, 4) === 'AIFC';
+  let format = null;
+  let sound = null;
+  let pos = 12;
+  while (pos + 8 <= bytes.length) {
+    const id = ascii(bytes, pos, 4);
+    const size = u32be(bytes, pos + 4);
+    const body = pos + 8;
+    if (id === 'COMM') {
+      const coding = AIFF_CODINGS[isAifc ? ascii(bytes, body + 18, 4) : 'NONE'];
+      format = {
+        kind: coding ? coding.kind : null,
+        littleEndian: coding ? coding.littleEndian : false,
+        channelCount: u16be(bytes, body),
+        sampleRate: Math.round(readExtended80(bytes, body + 8)),
+        bytesPerSample: Math.ceil(u16be(bytes, body + 6) / 8),
+      };
+    } else if (id === 'SSND') {
+      const dataOffset = body + 8 + u32be(bytes, body);
+      sound = { dataOffset, dataBytes: Math.min(pos + 8 + size, bytes.length) - dataOffset };
+    }
+    pos = body + size + (size % 2);
+  }
+  return format && sound ? { ...format, ...sound, unsigned8: false } : null;
+}
+
+/** Describes the PCM payload of an uncompressed WAV or AIFF file, or returns null when it is anything else. */
+function readPcmDescriptor(bytes) {
+  if (bytes.length < 44) return null;
+  const magic = ascii(bytes, 0, 4);
+  const form = ascii(bytes, 8, 4);
+  const found = magic === 'RIFF' && form === 'WAVE' ? readWavDescriptor(bytes)
+    : magic === 'FORM' && (form === 'AIFF' || form === 'AIFC') ? readAiffDescriptor(bytes)
+      : null;
+  if (!found || !found.kind) return null;
+  const sizes = found.kind === 'int' ? [1, 2, 3, 4] : [4, 8];
+  const frames = Math.floor(found.dataBytes / (found.bytesPerSample * found.channelCount));
+  const valid = sizes.includes(found.bytesPerSample) && found.channelCount >= 1 && found.channelCount <= 32
+    && found.sampleRate >= 3000 && found.sampleRate <= 768000 && frames >= 1;
+  return valid ? { ...found, frames } : null;
+}
+
+/** Fills one Float32Array per channel from the interleaved PCM described by `descriptor`. */
+function decodePcm(bytes, descriptor, targets) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const read = PCM_READERS[`${descriptor.kind}${descriptor.bytesPerSample}`];
+  const { channelCount, bytesPerSample, littleEndian, unsigned8, frames } = descriptor;
+  let offset = descriptor.dataOffset;
+  for (let frame = 0; frame < frames; frame++) {
+    for (let channel = 0; channel < channelCount; channel++) {
+      targets[channel][frame] = read(view, offset, littleEndian, unsigned8);
+      offset += bytesPerSample;
+    }
+  }
+}
+
+/* ============================================================
+   Audio buffers: creation, demo, decoding, peaks
+   ============================================================ */
+function createBuffer(channelCount, length, sampleRate) {
+  if (typeof AudioBuffer === 'function') {
+    try {
+      return new AudioBuffer({ numberOfChannels: channelCount, length, sampleRate });
+    } catch (error) {
+      // Older engines lack the constructor; fall through to an offline context.
+    }
+  }
+  const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  return new Offline(channelCount, length, sampleRate).createBuffer(channelCount, length, sampleRate);
+}
+
+/** Builds the demo samples: three tones of equal length, each with its own pitch, envelope and stereo lean. */
+function synthesizeDemo(demo) {
+  const toneFrames = Math.round(demo.sampleRate * demo.toneSeconds);
+  const fadeFrames = Math.max(1, Math.round(demo.sampleRate * demo.fadeSeconds));
+  const left = new Float32Array(toneFrames * demo.tones.length);
+  const right = new Float32Array(left.length);
+  demo.tones.forEach((tone, index) => {
+    const base = index * toneFrames;
+    for (let i = 0; i < toneFrames; i++) {
+      const edge = clamp(Math.min(i, toneFrames - 1 - i) / fadeFrames, 0, 1);
+      const fade = 0.5 - 0.5 * Math.cos(Math.PI * edge);
+      const sample = Math.sin((2 * Math.PI * tone.hz * i) / demo.sampleRate) * tone.level(i / toneFrames) * fade;
+      left[base + i] = sample * tone.left;
+      right[base + i] = sample * tone.right;
+    }
+  });
+  return [left, right];
+}
+
+function createDemoBuffer() {
+  const channels = synthesizeDemo(DEMO);
+  const buffer = createBuffer(channels.length, channels[0].length, DEMO.sampleRate);
+  channels.forEach((data, index) => buffer.getChannelData(index).set(data));
+  return buffer;
+}
+
+function openDecodeContext(sniffedRate) {
+  const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!Offline) throw new Error('This browser has no Web Audio decoder.');
+  if (sniffedRate) {
+    try {
+      return { context: new Offline(1, 1, sniffedRate), exact: true };
+    } catch (error) {
+      // The browser cannot run a context at this rate; decode at the fallback rate instead.
+    }
+  }
+  return { context: new Offline(1, 1, FALLBACK_SAMPLE_RATE), exact: false };
+}
+
+function decodeAudio(context, arrayBuffer) {
+  return new Promise((resolve, reject) => {
+    const pending = context.decodeAudioData(arrayBuffer, resolve, reject);
+    if (pending && typeof pending.then === 'function') pending.then(resolve, reject);
+  });
+}
+
+function decodePcmContainer(bytes) {
+  const descriptor = readPcmDescriptor(bytes);
+  if (!descriptor) return null;
+  try {
+    const buffer = createBuffer(descriptor.channelCount, descriptor.frames, descriptor.sampleRate);
+    decodePcm(bytes, descriptor, Array.from({ length: descriptor.channelCount }, (_, index) => buffer.getChannelData(index)));
+    return buffer;
+  } catch (error) {
+    return null; // e.g. a rate this browser cannot hold; let its own decoder try
+  }
+}
+
+/** Decodes file bytes at the source's own sample rate whenever that rate can be determined. */
+async function decodeBytes(bytes) {
+  const direct = decodePcmContainer(bytes);
+  if (direct) return { buffer: direct, sniffedRate: direct.sampleRate, exact: true };
+  const sniffedRate = sniffSampleRate(bytes);
+  const { context, exact } = openDecodeContext(sniffedRate);
+  const buffer = await decodeAudio(context, bytes.buffer);
+  return { buffer, sniffedRate, exact };
+}
+
+/** Min/max per pixel column. One lane per channel for mono/stereo; a combined lane beyond that. */
+function computePeaks(channels, length, columns) {
+  const groups = channels.length <= 2 ? channels.map((data) => [data]) : [channels];
+  return groups.map((group) => {
+    const min = new Float32Array(columns);
+    const max = new Float32Array(columns);
+    for (let column = 0; column < columns; column++) {
+      const from = Math.floor((column * length) / columns);
+      const to = Math.max(from + 1, Math.floor(((column + 1) * length) / columns));
+      let low = Infinity;
+      let high = -Infinity;
+      for (const data of group) {
+        for (let i = Math.max(0, from - 1); i < to; i++) {
+          const value = data[i];
+          if (value < low) low = value;
+          if (value > high) high = value;
+        }
+      }
+      min[column] = Number.isFinite(low) ? clamp(low, -1, 1) : 0;
+      max[column] = Number.isFinite(high) ? clamp(high, -1, 1) : 0;
+    }
+    return { min, max };
+  });
+}
+
+/* ============================================================
+   App state
+   ============================================================ */
+let ui = null;
+let palette = null;
+let state = Object.freeze({
+  buffer: null,
+  channels: Object.freeze([]),
+  name: '',
+  startFrame: 0,
+  endFrame: 0,
+  playheadFrame: 0,
+  playing: false,
+  loop: false,
+  format: 'pcm16',
+  busy: false,
+});
+let view = Object.freeze({ cssWidth: 0, dpr: 1, trackWidth: 1 });
+let peaksCache = null;      // { buffer, columns, lanes }
+let playback = null;        // the running source and its timing
+let audioContext = null;
+let frameRequest = 0;
+let loadToken = 0;
+
+function setState(patch) {
+  const previous = state;
+  state = Object.freeze({ ...state, ...patch });
+  render(previous);
+}
+
+function announce(message, tone = 'info') {
+  ui.status.textContent = message;
+  ui.status.dataset.tone = tone;
+}
+
+const minSelectionFrames = (buffer) => clamp(Math.round(buffer.sampleRate * MIN_SELECTION_SECONDS), 1, buffer.length);
+
+/* ============================================================
+   Rendering
+   ============================================================ */
+function render(previous) {
+  const bufferChanged = state.buffer !== previous.buffer;
+  const rangeChanged = bufferChanged || state.startFrame !== previous.startFrame || state.endFrame !== previous.endFrame;
+  if (bufferChanged) renderSourceInfo();
+  if (rangeChanged) { drawWaveform(); renderHandles(); renderRange(); }
+  if (rangeChanged || state.format !== previous.format) renderExportSummary();
+  if (rangeChanged || state.playheadFrame !== previous.playheadFrame) renderPlayhead();
+  if (state.playing !== previous.playing) renderTransport();
+  if (state.loop !== previous.loop) ui.loopButton.setAttribute('aria-pressed', String(state.loop));
+  if (state.busy !== previous.busy) ui.controls.forEach((control) => { control.disabled = state.busy; });
+}
+
+function renderSourceInfo() {
+  const { buffer, name } = state;
+  ui.fileName.textContent = name;
+  ui.fileName.title = name;
+  ui.chipDuration.textContent = formatTime(buffer.duration);
+  ui.chipRate.textContent = formatRate(buffer.sampleRate);
+  ui.chipChannels.textContent = describeChannels(buffer.numberOfChannels);
+}
+
+function renderRange() {
+  const { buffer, startFrame, endFrame } = state;
+  if (!buffer) return;
+  const seconds = (endFrame - startFrame) / buffer.sampleRate;
+  ui.startInput.value = formatTime(startFrame / buffer.sampleRate);
+  ui.endInput.value = formatTime(endFrame / buffer.sampleRate);
+  ui.lengthValue.textContent = seconds < 60 ? `${seconds.toFixed(3)} s` : formatTime(seconds);
+  ui.lengthFrames.textContent = `${(endFrame - startFrame).toLocaleString('en-US')} samples`;
+}
+
+function exportDescription() {
+  const { buffer, startFrame, endFrame, format } = state;
+  const spec = WAV_FORMATS[format];
+  const frames = endFrame - startFrame;
+  const size = wavLayout(buffer.numberOfChannels, frames, spec).totalBytes;
+  return [
+    formatTime(frames / buffer.sampleRate),
+    formatRate(buffer.sampleRate),
+    describeChannels(buffer.numberOfChannels),
+    spec.label,
+    formatBytes(size),
+  ].join(' · ');
+}
+
+function renderExportSummary() {
+  ui.exportSummary.textContent = state.buffer ? `WAV: ${exportDescription()}` : '';
+}
+
+const snapToDevicePixel = (cssX) => Math.round(cssX * view.dpr) / view.dpr;
+const frameToCssX = (frame) => snapToDevicePixel(GUTTER_PX + (frame / state.buffer.length) * view.trackWidth);
+
+function renderHandles() {
+  const { buffer, startFrame, endFrame } = state;
+  if (!buffer) return;
+  const describe = (element, frame) => {
+    element.style.transform = `translateX(${frameToCssX(frame)}px)`;
+    element.setAttribute('aria-valuemin', '0');
+    element.setAttribute('aria-valuemax', buffer.duration.toFixed(3));
+    element.setAttribute('aria-valuenow', (frame / buffer.sampleRate).toFixed(3));
+    element.setAttribute('aria-valuetext', formatTime(frame / buffer.sampleRate));
+  };
+  describe(ui.handleStart, startFrame);
+  describe(ui.handleEnd, endFrame);
+}
+
+function renderPlayhead() {
+  const { buffer, playheadFrame } = state;
+  if (!buffer) return;
+  ui.playhead.style.transform = `translateX(${frameToCssX(playheadFrame)}px)`;
+  ui.positionOutput.textContent = formatTime(playheadFrame / buffer.sampleRate);
+}
+
+function renderTransport() {
+  ui.previewButton.classList.toggle('is-playing', state.playing);
+  ui.previewLabel.textContent = state.playing ? 'Stop' : 'Preview';
+}
+
+/* ---------- Canvas ---------- */
+function measureStage() {
+  const cssWidth = ui.stage.clientWidth;
+  const cssHeight = ui.stage.clientHeight;
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  view = Object.freeze({ cssWidth, dpr, trackWidth: Math.max(1, cssWidth - 2 * GUTTER_PX) });
+  ui.canvas.width = Math.max(1, Math.round(cssWidth * dpr));
+  ui.canvas.height = Math.max(1, Math.round(cssHeight * dpr));
+}
+
+function canvasGeometry() {
+  const { dpr } = view;
+  const gutter = Math.round(GUTTER_PX * dpr);
+  const top = Math.round(LANES_TOP_PX * dpr);
+  const bottom = ui.canvas.height - Math.round(RULER_HEIGHT_PX * dpr);
+  return { dpr, gutter, top, bottom, trackWidth: Math.max(1, ui.canvas.width - 2 * gutter), lanesHeight: bottom - top };
+}
+
+function peaksFor(columns) {
+  const { buffer, channels } = state;
+  if (!peaksCache || peaksCache.buffer !== buffer || peaksCache.columns !== columns) {
+    peaksCache = Object.freeze({ buffer, columns, lanes: computePeaks(channels, buffer.length, columns) });
+  }
+  return peaksCache.lanes;
+}
+
+function drawRuler(g, geo, duration) {
+  const { dpr, gutter, top, bottom, trackWidth, lanesHeight } = geo;
+  const pxPerSecond = trackWidth / duration;
+  const step = TICK_STEPS.find((candidate) => candidate * pxPerSecond >= MIN_TICK_GAP_PX * dpr) || TICK_STEPS[TICK_STEPS.length - 1];
+  g.font = `500 ${Math.round(11 * dpr)}px ${palette.mono}`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  for (let index = 0; index * step <= duration + 1e-9; index++) {
+    const x = gutter + Math.round(index * step * pxPerSecond);
+    g.fillStyle = palette.grid;
+    g.fillRect(x, top, Math.max(1, Math.round(dpr)), lanesHeight + Math.round(5 * dpr));
+    g.fillStyle = palette.dim;
+    g.fillText(formatTick(index * step, step), x, bottom + Math.round(15 * dpr));
+  }
+}
+
+function drawLane(g, geo, lane, laneIndex, laneCount, selection) {
+  const { dpr, gutter, top, trackWidth, lanesHeight } = geo;
+  const laneHeight = lanesHeight / laneCount;
+  const middle = top + laneHeight * (laneIndex + 0.5);
+  const amplitude = laneHeight / 2 - 5 * dpr;
+  g.fillStyle = palette.grid;
+  g.fillRect(gutter, Math.round(middle), trackWidth, Math.max(1, Math.round(dpr)));
+  const drawRun = (from, to, color) => {
+    g.fillStyle = color;
+    for (let column = Math.max(0, from); column < Math.min(trackWidth, to); column++) {
+      const y = Math.floor(middle - lane.max[column] * amplitude);
+      g.fillRect(gutter + column, y, 1, Math.max(1, Math.ceil(middle - lane.min[column] * amplitude) - y));
+    }
+  };
+  drawRun(0, selection.from, palette.waveOff);
+  drawRun(selection.from, selection.to, palette.amber);
+  drawRun(selection.to, trackWidth, palette.waveOff);
+}
+
+function drawLaneLabels(g, geo, channelCount) {
+  const labels = channelCount === 2 ? ['L', 'R'] : channelCount > 2 ? [`${channelCount}ch`] : [];
+  g.fillStyle = palette.dim;
+  g.font = `600 ${Math.round(10 * geo.dpr)}px ${palette.mono}`;
+  labels.forEach((label, index) => {
+    const y = geo.top + (geo.lanesHeight / labels.length) * (index + 0.5);
+    g.fillText(label, geo.gutter / 2, y);
+  });
+}
+
+function drawWaveform() {
+  const { buffer, startFrame, endFrame } = state;
+  const g = ui.canvas.getContext('2d');
+  g.clearRect(0, 0, ui.canvas.width, ui.canvas.height);
+  if (!buffer || view.cssWidth === 0) return;
+  const geo = canvasGeometry();
+  const lanes = peaksFor(geo.trackWidth);
+  const columnOf = (frame) => Math.round((frame / buffer.length) * geo.trackWidth);
+  const selection = { from: columnOf(startFrame), to: Math.max(columnOf(startFrame) + 1, columnOf(endFrame)) };
+  const selectionX = geo.gutter + selection.from;
+  const selectionWidth = selection.to - selection.from;
+  const edge = Math.max(2, Math.round(2 * geo.dpr));
+
+  g.fillStyle = palette.bed;
+  g.fillRect(geo.gutter, geo.top, geo.trackWidth, geo.lanesHeight);
+  drawRuler(g, geo, buffer.duration);
+  g.fillStyle = palette.amberFill;
+  g.fillRect(selectionX, geo.top, selectionWidth, geo.lanesHeight);
+  lanes.forEach((lane, index) => drawLane(g, geo, lane, index, lanes.length, selection));
+  drawLaneLabels(g, geo, buffer.numberOfChannels);
+  g.fillStyle = palette.amber;
+  g.fillRect(selectionX, geo.top, selectionWidth, edge);
+  g.fillRect(selectionX, geo.bottom - edge, selectionWidth, edge);
+}
+
+function relayout() {
+  measureStage();
+  drawWaveform();
+  renderHandles();
+  renderPlayhead();
+}
+
+/* ============================================================
+   Selection
+   ============================================================ */
+function setSelection(startFrame, endFrame, { commit = true } = {}) {
+  const { buffer, playing, playheadFrame } = state;
+  if (!buffer) return;
+  const minimum = minSelectionFrames(buffer);
+  const start = clamp(Math.round(startFrame), 0, buffer.length - minimum);
+  const end = clamp(Math.round(endFrame), start + minimum, buffer.length);
+  const inside = playheadFrame >= start && playheadFrame < end;
+  setState({ startFrame: start, endFrame: end, playheadFrame: playing || inside ? playheadFrame : start });
+  if (commit) resyncPlayback();
+}
+
+function moveStart(frame, options) {
+  setSelection(Math.min(frame, state.endFrame - minSelectionFrames(state.buffer)), state.endFrame, options);
+}
+
+function moveEnd(frame, options) {
+  setSelection(state.startFrame, Math.max(frame, state.startFrame + minSelectionFrames(state.buffer)), options);
+}
+
+const moveEdge = (edge, frame, options) => (edge === 'start' ? moveStart(frame, options) : moveEnd(frame, options));
+const edgeFrame = (edge) => (edge === 'start' ? state.startFrame : state.endFrame);
+
+function nudgeEdge(edge, seconds) {
+  if (!state.buffer) return;
+  const frames = Math.sign(seconds) * Math.max(1, Math.round(Math.abs(seconds) * state.buffer.sampleRate));
+  moveEdge(edge, edgeFrame(edge) + frames);
+}
+
+function clientXToFrame(clientX) {
+  const rect = ui.stage.getBoundingClientRect();
+  const ratio = clamp((clientX - rect.left - GUTTER_PX) / view.trackWidth, 0, 1);
+  return Math.round(ratio * state.buffer.length);
+}
+
+function commitTimeField(edge) {
+  const { buffer } = state;
+  if (!buffer) return;
+  const input = edge === 'start' ? ui.startInput : ui.endInput;
+  const currentText = formatTime(edgeFrame(edge) / buffer.sampleRate);
+  if (input.value.trim() === currentText) return;
+  const seconds = parseTime(input.value);
+  if (!Number.isFinite(seconds)) {
+    input.value = currentText;
+    input.setAttribute('aria-invalid', 'true');
+    window.setTimeout(() => input.removeAttribute('aria-invalid'), 1600);
+    announce('That time could not be read. Use seconds (75.5) or minutes and seconds (1:15.5).', 'error');
+    return;
+  }
+  const requested = Math.round(seconds * buffer.sampleRate);
+  input.removeAttribute('aria-invalid');
+  moveEdge(edge, requested);
+  renderRange();
+  const applied = edgeFrame(edge);
+  const limited = Math.abs(applied - requested) > 1;
+  announce(limited ? `${edge === 'start' ? 'Start' : 'End'} was limited to ${formatTime(applied / buffer.sampleRate)} to keep a valid range.` : '', limited ? 'caution' : 'info');
+}
+
+/* ============================================================
+   Playback
+   ============================================================ */
+async function ensureAudioContext() {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context) throw new Error('Web Audio playback is not available in this browser.');
+  if (!audioContext) audioContext = new Context();
+  if (audioContext.state !== 'running') await audioContext.resume();
+  return audioContext;
+}
+
+function haltSource() {
+  if (!playback) return;
+  const { source } = playback;
+  playback = null;
+  source.onended = null;
+  try {
+    source.stop();
+  } catch (error) {
+    // The source had already finished; nothing left to stop.
+  }
+  source.disconnect();
+}
+
+function currentPlaybackFrame() {
+  if (!playback || !audioContext) return state.playheadFrame;
+  const latency = Number.isFinite(audioContext.outputLatency) ? audioContext.outputLatency : 0;
+  const elapsed = Math.max(0, audioContext.currentTime - playback.startedAt - latency);
+  const raw = playback.offset + elapsed;
+  const span = playback.rangeEnd - playback.rangeStart;
+  const seconds = playback.looping && raw >= playback.rangeEnd
+    ? playback.rangeStart + ((raw - playback.rangeStart) % span)
+    : Math.min(raw, playback.rangeEnd);
+  return Math.round(seconds * playback.sampleRate);
+}
+
+function tick() {
+  if (!playback) return;
+  setState({ playheadFrame: currentPlaybackFrame() });
+  frameRequest = window.requestAnimationFrame(tick);
+}
+
+function createSource(context, fromFrame) {
+  const { buffer, startFrame, endFrame, loop } = state;
+  const sampleRate = buffer.sampleRate;
+  const offset = fromFrame / sampleRate;
+  const rangeStart = startFrame / sampleRate;
+  const rangeEnd = endFrame / sampleRate;
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(context.destination);
+  if (loop) {
+    source.loop = true;
+    source.loopStart = rangeStart;
+    source.loopEnd = rangeEnd;
+    source.start(0, offset);
+  } else {
+    source.start(0, offset, rangeEnd - offset);
+  }
+  return Object.freeze({ source, startedAt: context.currentTime, offset, rangeStart, rangeEnd, looping: loop, sampleRate });
+}
+
+async function startPlayback(fromFrame) {
+  if (!state.buffer || state.busy) return;
+  try {
+    const context = await ensureAudioContext();
+    if (!state.buffer) return;
+    haltSource();
+    const begin = clamp(fromFrame, state.startFrame, Math.max(state.startFrame, state.endFrame - 1));
+    const next = createSource(context, begin);
+    next.source.onended = () => { if (playback === next) finishPlayback(); };
+    playback = next;
+    setState({ playing: true, playheadFrame: begin });
+    window.cancelAnimationFrame(frameRequest);
+    frameRequest = window.requestAnimationFrame(tick);
+  } catch (error) {
+    console.error('Preview failed:', error);
+    stopPlayback();
+    announce('Preview could not start in this browser.', 'error');
+  }
+}
+
+function stopPlayback() {
+  const frame = currentPlaybackFrame();
+  haltSource();
+  window.cancelAnimationFrame(frameRequest);
+  const inside = frame >= state.startFrame && frame < state.endFrame;
+  setState({ playing: false, playheadFrame: inside ? frame : state.startFrame });
+}
+
+function finishPlayback() {
+  haltSource();
+  window.cancelAnimationFrame(frameRequest);
+  setState({ playing: false, playheadFrame: state.startFrame });
+}
+
+/** Re-times a running preview after the range or loop setting changed. */
+function resyncPlayback() {
+  if (!state.playing) return;
+  const frame = currentPlaybackFrame();
+  if (frame >= state.endFrame && !state.loop) { finishPlayback(); return; }
+  const inside = frame >= state.startFrame && frame < state.endFrame;
+  startPlayback(inside ? frame : state.startFrame);
+}
+
+function togglePreview() {
+  if (state.playing) stopPlayback();
+  else startPlayback(state.startFrame);
+}
+
+function trimToPlayhead(edge) {
+  if (!state.buffer) return;
+  const frame = state.playing ? currentPlaybackFrame() : state.playheadFrame;
+  if (frame <= state.startFrame || frame >= state.endFrame) {
+    announce('Press I or O while the preview is playing to trim at the playhead.', 'info');
+    return;
+  }
+  moveEdge(edge, frame);
+}
+
+/* ============================================================
+   Loading and exporting
+   ============================================================ */
+function adoptBuffer(buffer, { name, startFrame = 0, endFrame = buffer.length, message, tone = 'info' }) {
+  haltSource();
+  window.cancelAnimationFrame(frameRequest);
+  const channels = Object.freeze(Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index)));
+  setState({ buffer, channels, name, startFrame, endFrame, playheadFrame: startFrame, playing: false });
+  announce(message, tone);
+}
+
+function loadDemo() {
+  loadToken += 1;
+  try {
+    const [from, to] = DEMO.selection;
+    adoptBuffer(createDemoBuffer(), {
+      name: DEMO.name,
+      startFrame: from * DEMO.sampleRate,
+      endFrame: to * DEMO.sampleRate,
+      message: `Demo loaded: three 2-second tones at ${DEMO.tones.map((tone) => tone.hz).join(', ')} Hz. The middle tone is selected.`,
+    });
+  } catch (error) {
+    console.error('Demo generation failed:', error);
+    announce('The demo could not be generated in this browser.', 'error');
+  }
+}
+
+function loadedMessage(file, buffer, sniffedRate, exact) {
+  const facts = `${formatTime(buffer.duration)}, ${formatRate(buffer.sampleRate)}, ${describeChannels(buffer.numberOfChannels).toLowerCase()}`;
+  if (exact) return { message: `Loaded “${file.name}” (${facts}). The whole file is selected.`, tone: 'info' };
+  const reason = sniffedRate
+    ? `This browser cannot decode at the source rate of ${formatRate(sniffedRate)}`
+    : 'The source sample rate could not be read from this file type';
+  return { message: `Loaded “${file.name}”. ${reason}, so it was decoded at ${formatRate(buffer.sampleRate)}.`, tone: 'caution' };
+}
+
+async function loadFile(file) {
+  const token = ++loadToken;
+  stopPlayback();
+  setState({ busy: true });
+  announce(`Decoding “${file.name}”…`);
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    await new Promise((resolve) => window.setTimeout(resolve, 20)); // let the "Decoding…" state paint
+    const { buffer, sniffedRate, exact } = await decodeBytes(bytes);
+    if (token !== loadToken) return;
+    if (!buffer || buffer.length === 0) throw new Error('Decoded audio is empty');
+    adoptBuffer(buffer, { name: file.name, ...loadedMessage(file, buffer, sniffedRate, exact) });
+  } catch (error) {
+    console.error('Audio decode failed:', error);
+    if (token === loadToken) announce(`“${file.name}” could not be decoded. Try a WAV, AIFF, MP3, FLAC, OGG or M4A file.`, 'error');
+  } finally {
+    if (token === loadToken) setState({ busy: false });
+  }
+}
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function exportSelection() {
+  const { buffer, channels, startFrame, endFrame, format, name } = state;
+  if (!buffer) return;
+  try {
+    const wav = encodeWav({ channels, sampleRate: buffer.sampleRate, startFrame, endFrame, format });
+    const filename = exportFileName(name, startFrame / buffer.sampleRate, endFrame / buffer.sampleRate);
+    triggerDownload(new Blob([wav], { type: 'audio/wav' }), filename);
+    announce(`Saved ${filename} (${exportDescription()}).`, 'ok');
+  } catch (error) {
+    console.error('WAV export failed:', error);
+    const tooLarge = error instanceof RangeError && error.message === 'WAV_TOO_LARGE';
+    announce(tooLarge ? 'This range is over the 4 GB WAV limit. Choose a shorter range or a lower bit depth.' : 'The WAV file could not be created. Try a shorter range.', 'error');
+  }
+}
+
+/* ============================================================
+   Event wiring
+   ============================================================ */
+function bindSource() {
+  ui.pickButton.addEventListener('click', () => ui.fileInput.click());
+  ui.demoButton.addEventListener('click', loadDemo);
+  ui.fileInput.addEventListener('change', () => {
+    const [file] = ui.fileInput.files;
+    ui.fileInput.value = '';
+    if (file) loadFile(file);
+  });
+}
+
+function bindDrop() {
+  let depth = 0;
+  const carriesFiles = (event) => Array.from((event.dataTransfer && event.dataTransfer.types) || []).includes('Files');
+  const showVeil = (visible) => { ui.dropVeil.hidden = !visible; };
+  window.addEventListener('dragenter', (event) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    depth += 1;
+    showVeil(true);
+  });
+  window.addEventListener('dragover', (event) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  });
+  window.addEventListener('dragleave', (event) => {
+    if (!carriesFiles(event)) return;
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) showVeil(false);
+  });
+  window.addEventListener('drop', (event) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    depth = 0;
+    showVeil(false);
+    const [file] = event.dataTransfer.files;
+    if (file && !state.busy) loadFile(file);
+  });
+}
+
+function handleKeyStep(event) {
+  if (event.altKey) return NUDGE_SECONDS.fine;
+  return event.shiftKey ? NUDGE_SECONDS.coarse : NUDGE_SECONDS.normal;
+}
+
+function onHandleKey(edge, event) {
+  if (!state.buffer) return;
+  const step = handleKeyStep(event);
+  const moves = {
+    ArrowLeft: () => nudgeEdge(edge, -step),
+    ArrowDown: () => nudgeEdge(edge, -step),
+    ArrowRight: () => nudgeEdge(edge, step),
+    ArrowUp: () => nudgeEdge(edge, step),
+    PageDown: () => nudgeEdge(edge, -NUDGE_SECONDS.page),
+    PageUp: () => nudgeEdge(edge, NUDGE_SECONDS.page),
+    Home: () => moveEdge(edge, 0),
+    End: () => moveEdge(edge, state.buffer.length),
+  };
+  const move = moves[event.key];
+  if (!move) return;
+  event.preventDefault();
+  move();
+}
+
+function bindHandle(element, edge) {
+  element.addEventListener('pointerdown', (event) => {
+    if (!state.buffer || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    element.focus({ preventScroll: true });
+    const rect = ui.stage.getBoundingClientRect();
+    const grabOffset = event.clientX - (rect.left + frameToCssX(edgeFrame(edge)));
+    element.setPointerCapture(event.pointerId);
+    element.classList.add('is-dragging');
+    const onMove = (moveEvent) => moveEdge(edge, clientXToFrame(moveEvent.clientX - grabOffset), { commit: false });
+    const onEnd = () => {
+      element.classList.remove('is-dragging');
+      element.removeEventListener('pointermove', onMove);
+      element.removeEventListener('pointerup', onEnd);
+      element.removeEventListener('pointercancel', onEnd);
+      resyncPlayback();
+    };
+    element.addEventListener('pointermove', onMove);
+    element.addEventListener('pointerup', onEnd);
+    element.addEventListener('pointercancel', onEnd);
+  });
+  element.addEventListener('keydown', (event) => onHandleKey(edge, event));
+}
+
+/** Mouse or pen: drag marks a new range. Any pointer: a click or tap inside the range plays from there. */
+function bindStage() {
+  ui.stage.addEventListener('pointerdown', (event) => {
+    if (!state.buffer || state.busy || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    const canDraw = event.pointerType !== 'touch';
+    const originX = event.clientX;
+    const anchor = clientXToFrame(originX);
+    let drawing = false;
+    if (canDraw) {
+      event.preventDefault();
+      ui.stage.setPointerCapture(event.pointerId);
+    }
+    const onMove = (moveEvent) => {
+      if (!canDraw || (!drawing && Math.abs(moveEvent.clientX - originX) < DRAG_THRESHOLD_PX)) return;
+      drawing = true;
+      const frame = clientXToFrame(moveEvent.clientX);
+      setSelection(Math.min(anchor, frame), Math.max(anchor, frame), { commit: false });
+    };
+    const release = () => {
+      ui.stage.removeEventListener('pointermove', onMove);
+      ui.stage.removeEventListener('pointerup', onUp);
+      ui.stage.removeEventListener('pointercancel', release);
+    };
+    const onUp = (upEvent) => {
+      release();
+      if (drawing) { resyncPlayback(); return; }
+      const isTap = Math.abs(upEvent.clientX - originX) <= TAP_SLOP_PX;
+      if (isTap && anchor >= state.startFrame && anchor < state.endFrame) startPlayback(anchor);
+    };
+    ui.stage.addEventListener('pointermove', onMove);
+    ui.stage.addEventListener('pointerup', onUp);
+    ui.stage.addEventListener('pointercancel', release);
+  });
+}
+
+function bindFields() {
+  [['start', ui.startInput], ['end', ui.endInput]].forEach(([edge, input]) => {
+    input.addEventListener('change', () => commitTimeField(edge));
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault();
+      nudgeEdge(edge, (event.key === 'ArrowUp' ? 1 : -1) * handleKeyStep(event));
+    });
+  });
+  ui.steps.forEach((button) => {
+    button.addEventListener('click', (event) => {
+      const seconds = event.shiftKey ? NUDGE_SECONDS.coarse : NUDGE_SECONDS.normal;
+      nudgeEdge(button.dataset.nudge, Number(button.dataset.direction) * seconds);
+    });
+  });
+}
+
+function bindActions() {
+  ui.previewButton.addEventListener('click', togglePreview);
+  ui.downloadButton.addEventListener('click', exportSelection);
+  ui.loopButton.addEventListener('click', () => {
+    setState({ loop: !state.loop });
+    resyncPlayback();
+  });
+  ui.selectAllButton.addEventListener('click', () => {
+    if (state.buffer) setSelection(0, state.buffer.length);
+  });
+  ui.formatSelect.addEventListener('change', () => {
+    if (WAV_FORMATS[ui.formatSelect.value]) setState({ format: ui.formatSelect.value });
+  });
+}
+
+function bindShortcuts() {
+  document.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || state.busy) return;
+    const target = event.target instanceof Element ? event.target : document.body;
+    if (target.closest('input, select, textarea')) return;
+    const key = event.key.toLowerCase();
+    if (key === ' ' && !target.closest('button')) { event.preventDefault(); togglePreview(); }
+    else if (key === 'escape' && state.playing) stopPlayback();
+    else if (key === 'i') trimToPlayhead('start');
+    else if (key === 'o') trimToPlayhead('end');
+  });
+}
+
+function bindLayout() {
+  let pending = 0;
+  const schedule = () => {
+    window.cancelAnimationFrame(pending);
+    pending = window.requestAnimationFrame(relayout);
+  };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(schedule).observe(ui.stage);
+  window.addEventListener('resize', schedule);
+}
+
+function readPalette() {
+  const styles = getComputedStyle(document.documentElement);
+  const token = (name) => styles.getPropertyValue(name).trim();
+  return Object.freeze({
+    bed: token('--screen-bed'),
+    dim: token('--screen-dim'),
+    waveOff: token('--wave-off'),
+    amber: token('--amber'),
+    amberFill: token('--amber-fill'),
+    mono: token('--mono'),
+    grid: 'rgba(255, 255, 255, 0.07)',
+  });
+}
+
+function collectUi() {
+  const byId = (id) => document.getElementById(id);
+  const ids = ['stage', 'handleStart', 'handleEnd', 'playhead', 'fileName', 'chipDuration', 'chipRate', 'chipChannels',
+    'positionOutput', 'startInput', 'endInput', 'lengthValue', 'lengthFrames', 'previewButton', 'previewLabel',
+    'loopButton', 'selectAllButton', 'formatSelect', 'downloadButton', 'exportSummary', 'status', 'pickButton',
+    'demoButton', 'fileInput', 'dropVeil'];
+  const elements = Object.fromEntries(ids.map((id) => [id, byId(id)]));
+  const steps = Array.from(document.querySelectorAll('.step'));
+  const controls = [elements.pickButton, elements.demoButton, elements.previewButton, elements.loopButton,
+    elements.selectAllButton, elements.formatSelect, elements.downloadButton, elements.startInput, elements.endInput, ...steps];
+  return Object.freeze({ ...elements, canvas: byId('waveform'), steps, controls });
+}
+
+function boot() {
+  ui = collectUi();
+  palette = readPalette();
+  ui.stage.style.setProperty('--lanes-top', `${LANES_TOP_PX}px`);
+  ui.stage.style.setProperty('--ruler-height', `${RULER_HEIGHT_PX}px`);
+  measureStage();
+  bindSource();
+  bindDrop();
+  bindHandle(ui.handleStart, 'start');
+  bindHandle(ui.handleEnd, 'end');
+  bindStage();
+  bindFields();
+  bindActions();
+  bindShortcuts();
+  bindLayout();
+  loadDemo();
+}
+
+if (typeof document !== 'undefined') boot();
+</script>
+</body>
+</html>

@@ -36,10 +36,8 @@ pub enum AgentKind {
 impl AgentKind {
     pub const ALL: [Self; 4] = [Self::Codex, Self::Claude, Self::OpenCode, Self::Gemini];
 
-    /// Keep Gemini implemented but hidden until Google approval is resolved.
-    /// Re-enable its picker entries here when requested.
     pub const fn is_visible_in_picker(self) -> bool {
-        !matches!(self, Self::Gemini)
+        true
     }
 
     pub fn label(&self) -> &'static str {
@@ -312,6 +310,8 @@ impl AgentAccessMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentModel {
+    /// Google's recommendation, or an exact live model in external_model_id.
+    GeminiDefault,
     Gemini38FlashMedium,
     Gemini31ProHigh,
     Gemini38FlashHigh,
@@ -348,6 +348,7 @@ pub enum AgentModel {
 impl AgentModel {
     pub fn label(&self) -> &'static str {
         match self {
+            Self::GeminiDefault => "Automatic",
             Self::Gemini38FlashMedium => "Gemini 3.8 Flash (Medium)",
             Self::Gemini31ProHigh => "Gemini 3.1 Pro (High)",
             Self::Gemini38FlashHigh => "Gemini 3.8 Flash (High)",
@@ -400,6 +401,7 @@ impl AgentModel {
 
     pub fn cli_value(&self) -> Option<&'static str> {
         match self {
+            Self::GeminiDefault => None,
             Self::Gemini38FlashMedium => Some("gemini-3.8-flash-medium"),
             Self::Gemini31ProHigh => Some("gemini-3.1-pro-high"),
             Self::Gemini38FlashHigh => Some("gemini-3.8-flash-high"),
@@ -435,7 +437,7 @@ impl AgentModel {
             AgentKind::Claude => Self::ClaudeOpus55,
             AgentKind::Codex => Self::CodexDefault,
             AgentKind::OpenCode => Self::OpenCode,
-            AgentKind::Gemini => Self::Gemini38FlashMedium,
+            AgentKind::Gemini => Self::GeminiDefault,
         }
     }
 
@@ -533,7 +535,7 @@ impl AgentModel {
             AgentKind::OpenCode => matches!(self, Self::OpenCode),
             AgentKind::Gemini => matches!(
                 self,
-                Self::Gemini38FlashMedium | Self::Gemini31ProHigh | Self::Gemini38FlashHigh
+                Self::GeminiDefault | Self::Gemini38FlashMedium | Self::Gemini31ProHigh | Self::Gemini38FlashHigh
             ),
         }
     }
@@ -564,6 +566,7 @@ impl AgentModel {
             // OpenCode capabilities belong to the selected external model and
             // live on AgentRecord::external_model_variants.
             Self::OpenCode
+            | Self::GeminiDefault
             | Self::Gemini38FlashMedium
             | Self::Gemini31ProHigh
             | Self::Gemini38FlashHigh => Vec::new(),
@@ -908,8 +911,18 @@ impl AgentRecord {
 
     pub fn has_dynamic_model(&self) -> bool {
         self.provider == AgentKind::OpenCode
+            || (self.provider == AgentKind::Gemini && self.model == AgentModel::GeminiDefault
+                && self.external_model_id.is_some())
             || (self.provider == AgentKind::Codex && self.model == AgentModel::CodexDefault
                 && self.external_model_id.is_some())
+    }
+
+    pub fn set_gemini_model(&mut self, id: Option<String>, label: Option<String>) {
+        self.provider = AgentKind::Gemini;
+        self.model = AgentModel::GeminiDefault;
+        self.external_model_id = id;
+        self.external_model_label = label;
+        self.external_model_variants.clear();
     }
 
     pub fn set_codex_model(&mut self, model: &codex::CodexModel, effort: AgentEffort) {
@@ -1217,8 +1230,8 @@ pub fn shell_quote(value: &str) -> String {
 pub fn start_command(agent: &AgentRecord, prompt: &str) -> String {
     match agent.provider {
         AgentKind::Gemini => format!(
-            "agy --model {} {} --prompt-interactive {}",
-            shell_quote(agent.model.cli_value().unwrap_or("gemini-3.8-flash-medium")),
+            "agy{} {} --prompt-interactive {}",
+            agent.model_cli_value().map(|model| format!(" --model {}", shell_quote(model))).unwrap_or_default(),
             agent.access_mode.gemini_access_args(),
             shell_quote(prompt),
         ),
@@ -1267,9 +1280,9 @@ pub fn start_command(agent: &AgentRecord, prompt: &str) -> String {
 pub fn resume_command_with_settings(agent: &AgentRecord, session_id: &str) -> String {
     match agent.provider {
         AgentKind::Gemini => format!(
-            "agy --conversation {} --model {} {}",
+            "agy --conversation {}{} {}",
             shell_quote(session_id),
-            shell_quote(agent.model.cli_value().unwrap_or("gemini-3.8-flash-medium")),
+            agent.model_cli_value().map(|model| format!(" --model {}", shell_quote(model))).unwrap_or_default(),
             agent.access_mode.gemini_access_args(),
         ),
         AgentKind::Claude => format!(
@@ -1843,7 +1856,7 @@ mod tests {
         }
         assert_eq!(
             AgentModel::default_for(AgentKind::Gemini),
-            AgentModel::Gemini38FlashMedium,
+            AgentModel::GeminiDefault,
         );
     }
 
@@ -1859,6 +1872,31 @@ mod tests {
             resume_command_with_settings(&agent, "session-1"),
             "agy --conversation 'session-1' --model 'gemini-3.1-pro-high' --mode accept-edits",
         );
+    }
+
+    #[test]
+    fn discovered_google_models_and_automatic_survive_saved_defaults_and_commands() {
+        let mut agent = sample_agent(AgentKind::Gemini, AgentModel::GeminiDefault);
+        agent.set_gemini_model(Some("future-google-low".into()), Some("Future Google (Low)".into()));
+        let restored: AgentRecord = serde_json::from_str(&serde_json::to_string(&agent).unwrap()).unwrap();
+        assert_eq!(restored.model_cli_value(), Some("future-google-low"));
+        assert_eq!(restored.model_label(), "Future Google (Low)");
+        assert!(start_command(&restored, "Hello").contains("--model 'future-google-low'"));
+        let selection = crate::config::GenerationAgent {
+            provider: agent.provider, model: agent.model,
+            external_model_id: agent.external_model_id.clone(), external_model_label: agent.external_model_label.clone(),
+        };
+        let saved: crate::config::GenerationAgent = serde_json::from_str(&serde_json::to_string(&selection).unwrap()).unwrap();
+        assert_eq!(saved.normalized().model_cli_value(), Some("future-google-low"));
+        let defaults = crate::config::NewAgentDefaults {
+            provider: agent.provider, model: agent.model, effort: agent.effort,
+            external_model_id: agent.external_model_id.clone(), external_model_label: agent.external_model_label.clone(),
+        }.normalized();
+        assert_eq!(defaults.external_model_id.as_deref(), Some("future-google-low"));
+        agent.set_gemini_model(None, None);
+        assert_eq!(agent.model_cli_value(), None);
+        assert!(!start_command(&agent, "Hello").contains("--model"));
+        assert!(!resume_command_with_settings(&agent, "session").contains("--model"));
     }
 
     use crate::Project;

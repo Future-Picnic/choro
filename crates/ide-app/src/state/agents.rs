@@ -474,6 +474,15 @@ impl AgentRecords {
         cx.notify();
     }
 
+    pub fn update_gemini_model(&mut self, id: Uuid, model_id: Option<String>, label: Option<String>, cx: &mut Context<Self>) {
+        let Some(agent) = self.records.iter_mut().find(|agent| agent.id == id && agent.provider == AgentKind::Gemini) else { return; };
+        agent.set_gemini_model(model_id, label);
+        agent.updated_at = agents::unix_now();
+        self.schedule_save(cx);
+        self.publish_record_change(id, cx);
+        cx.notify();
+    }
+
     /// Mark an agent as a Solo: record its branch, the branch it forked from,
     /// and how much its lane gets prepared with. The lane itself is not
     /// materialized here — `set_lane_path` flips once the worktree exists.

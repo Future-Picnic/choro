@@ -467,6 +467,7 @@ impl CenterArea {
                         .ok_or_else(|| RemoteError::not_found("agent not found"))?;
                     let mut selected_external = None;
                     let mut selected_codex = None;
+                    let mut selected_gemini = None;
                     let model = if agent.provider == AgentKind::OpenCode {
                         let external = self.workspace.read(cx).model_catalog.project(&agent.project_path).open_code
                             .models
@@ -478,6 +479,15 @@ impl CenterArea {
                             })?;
                         selected_external = Some(external.clone());
                         AgentModel::OpenCode
+                    } else if agent.provider == AgentKind::Gemini {
+                        if request.model == wire_value(AgentModel::GeminiDefault) {
+                            selected_gemini = Some(None);
+                        } else {
+                            let model = self.workspace.read(cx).model_catalog.gemini_model(&agent.project_path, &request.model)
+                                .ok_or_else(|| RemoteError::bad_request("Google model is not available"))?;
+                            selected_gemini = Some(Some(model));
+                        }
+                        AgentModel::GeminiDefault
                     } else if agent.provider == AgentKind::Codex {
                         if request.model == wire_value(AgentModel::CodexDefault) {
                             selected_codex = Some(None);
@@ -528,7 +538,12 @@ impl CenterArea {
                             )
                         });
                     }
-                    if let Some(selected) = &selected_codex {
+                    if let Some(selected) = &selected_gemini {
+                        let id = selected.as_ref().map(|model| model.id.clone());
+                        let label = selected.as_ref().map(|model| model.name.clone());
+                        self.agents.update(cx, |agents, cx| agents.update_gemini_model(agent_id, id.clone(), label, cx));
+                        self.agent_chats.update(cx, |chats, cx| chats.update_gemini_model(agent_id, id, cx));
+                    } else if let Some(selected) = &selected_codex {
                         self.agents.update(cx, |agents, cx| agents.update_codex_model(agent_id, selected.as_ref(), effort, cx));
                         self.agent_chats.update(cx, |chats, cx| chats.update_codex_model(agent_id, selected.as_ref(), effort, cx));
                     } else if agent.model != model || agent.effort != effort {
@@ -1759,7 +1774,19 @@ impl CenterArea {
                         efforts: Vec::new(), default_effort: None, is_default: false,
                     }))
         } else { None };
-        let model = if provider == AgentKind::OpenCode {
+        let gemini_model = if provider == AgentKind::Gemini {
+            let requested = request.model.as_deref().or_else(|| (defaults.provider == provider).then_some(defaults.external_model_id.as_deref()).flatten());
+            if let Some(id) = requested.filter(|id| *id != wire_value(AgentModel::GeminiDefault)) {
+                Some(self.workspace.read(cx).model_catalog.gemini_model(&project.path, id)
+                    .or_else(|| (defaults.provider == provider && defaults.external_model_id.as_deref() == Some(id)).then(|| crate::state::model_catalog::GeminiModel {
+                        id: id.into(), name: defaults.external_model_label.clone().unwrap_or_else(|| id.into()), reported: false,
+                    }))
+                    .ok_or_else(|| RemoteError::bad_request("Google model is not available"))?)
+            } else { None }
+        } else { None };
+        let model = if provider == AgentKind::Gemini {
+            AgentModel::GeminiDefault
+        } else if provider == AgentKind::OpenCode {
             AgentModel::OpenCode
         } else if codex_model.is_some() {
             AgentModel::CodexDefault
@@ -1857,6 +1884,9 @@ impl CenterArea {
             if let Some(model) = &codex_model {
                 agents.update_codex_model(agent_id, Some(model), effort, cx);
             }
+            if let Some(model) = &gemini_model {
+                agents.update_gemini_model(agent_id, Some(model.id.clone()), Some(model.name.clone()), cx);
+            }
             if let Some(origin) = request.origin.clone().map(agent_origin) {
                 agents.set_origin(agent_id, origin, cx);
             }
@@ -1902,7 +1932,7 @@ impl CenterArea {
                             let selected = choice.selection();
                             model_wire_value(selected.provider, selected.model, selected.external_model_id.as_deref())
                         },
-                        label: choice.label().to_string(),
+                        label: choice.menu_label(),
                         short_label: choice.label().to_string(),
                         efforts: choice
                             .efforts()
@@ -2205,6 +2235,7 @@ fn model_wire_value(provider: AgentKind, model: AgentModel, external_id: Option<
     external_id
         .filter(|_| {
             provider == AgentKind::OpenCode
+                || (provider == AgentKind::Gemini && model == AgentModel::GeminiDefault)
                 || (provider == AgentKind::Codex && model == AgentModel::CodexDefault)
         })
         .map(str::to_string)
@@ -2797,6 +2828,7 @@ mod tests {
     #[test]
     fn live_model_ids_match_remote_catalog_selections_and_saved_defaults() {
         use super::*;
+        assert_eq!(model_wire_value(AgentKind::Gemini, AgentModel::GeminiDefault, Some("future-google")), "future-google");
         assert_eq!(
             model_wire_value(
                 AgentKind::Codex,

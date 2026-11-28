@@ -307,6 +307,11 @@ impl CenterArea {
         );
         agent.id = record.chat_agent_id;
         agent.runtime = AgentRuntimeKind::Chat;
+        if matches!(record.provider, AgentKind::Codex | AgentKind::Gemini) {
+            agent.external_model_id = record.external_model_id.clone();
+            agent.external_model_label = record.external_model_label.clone();
+            agent.external_model_variants = record.external_model_variants.clone();
+        }
         if record.provider == AgentKind::OpenCode {
             if let (Some(model_id), Some(model_label)) = (
                 record.external_model_id.as_deref(),

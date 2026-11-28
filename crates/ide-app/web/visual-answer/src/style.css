@@ -372,6 +372,84 @@ th.openui-table-align-right .va-sort {
   font-size: 12px;
   color: var(--va-t3);
 }
+/* Toolbar: tabs (one at a time) or a count, then layout and zoom switches. */
+.va-options-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.va-options-count {
+  font-size: 12px;
+  color: var(--va-t3);
+}
+.va-options-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.va-segmented,
+.va-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--va-surface-2);
+  border: 1px solid var(--va-line);
+  min-width: 0;
+}
+.va-tabs {
+  overflow-x: auto;
+  max-width: 100%;
+  scrollbar-width: none;
+}
+.va-segment,
+.va-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--va-t2);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.va-segment:hover,
+.va-tab:hover {
+  color: var(--va-t1);
+  background: var(--va-hover);
+}
+.va-segment[aria-pressed="true"],
+.va-tab[aria-selected="true"] {
+  color: var(--va-t1);
+  background: var(--va-surface);
+  box-shadow: 0 0 0 1px var(--va-line-2);
+}
+.va-tab-title {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.va-tab-chosen {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--va-accent-soft);
+  color: var(--va-accent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.va-options-focus {
+  min-width: 0;
+}
 .va-option {
   display: flex;
   flex-direction: column;
@@ -390,7 +468,8 @@ th.openui-table-align-right .va-sort {
   border-color: var(--va-accent);
   box-shadow: inset 0 0 0 1px var(--va-accent);
 }
-[aria-disabled="true"] .va-option {
+[aria-disabled="true"] .va-option,
+.va-option[aria-disabled="true"] {
   cursor: default;
 }
 .va-option-head {
@@ -431,8 +510,13 @@ th.openui-table-align-right .va-sort {
   border-radius: 5px;
   background: var(--va-stage);
 }
-.va-stage-scrolls .va-stage-viewport {
+.va-stage-scrolls .va-stage-viewport,
+.va-stage-wide .va-stage-viewport {
   box-shadow: inset 0 0 0 1px var(--va-line);
+}
+/* At 100% a design wider than the column scrolls sideways too. */
+.va-stage-wide .va-stage-viewport {
+  overflow-x: auto;
 }
 .va-stage-canvas {
   position: relative;
