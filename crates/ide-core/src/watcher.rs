@@ -119,10 +119,10 @@ pub(crate) fn shared_worktree_events(
 }
 
 impl GitWatcher {
-    pub fn new(repo_path: &Path) -> Result<(Self, mpsc::Receiver<()>)> {
+    pub fn new(repo_path: &Path) -> Result<(Self, async_channel::Receiver<()>)> {
         let git_dir = repo_path.join(".git");
         let (raw_tx, raw_rx) = mpsc::channel::<()>();
-        let (tick_tx, tick_rx) = mpsc::channel::<()>();
+        let (tick_tx, tick_rx) = tick_channel();
 
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -148,11 +148,19 @@ impl GitWatcher {
     }
 }
 
+/// Ticks are awaited, never received synchronously: a blocking receive parks an
+/// executor thread for the watcher's whole lifetime, and one per repository is
+/// enough to exhaust the process-wide GCD worker pool. A single slot is enough
+/// because every tick means the same thing: re-read current state.
+fn tick_channel() -> (async_channel::Sender<()>, async_channel::Receiver<()>) {
+    async_channel::bounded(1)
+}
+
 /// Forwards one tick per burst of raw events: a tick fires after `quiet` with
 /// no events, or after `max_wait` even if events keep streaming in.
 fn debounce_ticks(
     raw_rx: mpsc::Receiver<()>,
-    tick_tx: mpsc::Sender<()>,
+    tick_tx: async_channel::Sender<()>,
     quiet: Duration,
     max_wait: Duration,
 ) {
@@ -167,16 +175,17 @@ fn debounce_ticks(
                 break;
             }
         }
-        if tick_tx.send(()).is_err() {
+        // A full slot already holds an undelivered tick covering this burst.
+        if let Err(async_channel::TrySendError::Closed(())) = tick_tx.try_send(()) {
             break;
         }
     }
 }
 
 impl WorktreeWatcher {
-    pub fn new(repo_path: &Path) -> Result<(Self, mpsc::Receiver<()>)> {
+    pub fn new(repo_path: &Path) -> Result<(Self, async_channel::Receiver<()>)> {
         let (raw_tx, raw_rx) = mpsc::channel::<()>();
-        let (tick_tx, tick_rx) = mpsc::channel::<()>();
+        let (tick_tx, tick_rx) = tick_channel();
 
         let (watcher, events) = shared_worktree_events(repo_path)?;
         std::thread::spawn(move || {
@@ -239,7 +248,49 @@ fn is_relevant_worktree_event(event: &notify::Event) -> bool {
 mod tests {
     use super::*;
     use notify::{Event, EventKind};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+
+    fn received_tick(rx: &async_channel::Receiver<()>, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if rx.try_recv().is_ok() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    #[test]
+    fn undelivered_ticks_coalesce_and_dropping_the_receiver_stops_the_debouncer() {
+        let (raw_tx, raw_rx) = mpsc::channel::<()>();
+        let (tick_tx, tick_rx) = tick_channel();
+        let debouncer = std::thread::spawn(move || {
+            debounce_ticks(
+                raw_rx,
+                tick_tx,
+                Duration::from_millis(5),
+                Duration::from_millis(20),
+            )
+        });
+
+        // Separate bursts with nobody receiving leave exactly one pending tick.
+        for _ in 0..3 {
+            raw_tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        assert_eq!(tick_rx.len(), 1);
+        assert!(received_tick(&tick_rx, Duration::from_secs(1)));
+
+        // Coalescing does not swallow the next burst.
+        raw_tx.send(()).unwrap();
+        assert!(received_tick(&tick_rx, Duration::from_secs(1)));
+
+        drop(tick_rx);
+        let _ = raw_tx.send(());
+        debouncer.join().unwrap();
+        assert!(raw_tx.send(()).is_err());
+    }
 
     #[test]
     fn emits_tick_on_branch_change() {
@@ -259,8 +310,10 @@ mod tests {
         repo.branch("watched", &head, false).unwrap();
         repo.set_head("refs/heads/watched").unwrap();
 
-        let tick = rx.recv_timeout(Duration::from_secs(5));
-        assert!(tick.is_ok(), "expected a watcher tick after branch change");
+        assert!(
+            received_tick(&rx, Duration::from_secs(5)),
+            "expected a watcher tick after branch change"
+        );
     }
 
     #[test]
@@ -270,14 +323,16 @@ mod tests {
 
         std::fs::write(dir.path().join("live-change.rs"), "fn live() {}\n").unwrap();
 
-        let tick = rx.recv_timeout(Duration::from_secs(5));
-        assert!(tick.is_ok(), "expected a watcher tick after a file edit");
+        assert!(
+            received_tick(&rx, Duration::from_secs(5)),
+            "expected a watcher tick after a file edit"
+        );
     }
 
     #[test]
     fn debounce_emits_despite_constant_events() {
         let (raw_tx, raw_rx) = mpsc::channel::<()>();
-        let (tick_tx, tick_rx) = mpsc::channel::<()>();
+        let (tick_tx, tick_rx) = tick_channel();
         std::thread::spawn(move || {
             debounce_ticks(
                 raw_rx,
@@ -298,8 +353,10 @@ mod tests {
             }
         });
 
-        let tick = tick_rx.recv_timeout(Duration::from_millis(400));
-        assert!(tick.is_ok(), "expected a capped tick during an event storm");
+        assert!(
+            received_tick(&tick_rx, Duration::from_millis(400)),
+            "expected a capped tick during an event storm"
+        );
         feeder.join().unwrap();
     }
 

@@ -552,6 +552,7 @@ impl TerminalManager {
         cli_session_id: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<SessionId> {
+        anyhow::ensure!(kind.is_enabled(), "{} is disabled in Choro", kind.label());
         let previous_tab = self.active_tab.get(&project).copied();
         let id = self.spawn(project, cwd, SharedString::from(title), Some(command), cx)?;
         match previous_tab {
@@ -584,6 +585,7 @@ impl TerminalManager {
         cli_session_id: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<SessionId> {
+        anyhow::ensure!(kind.is_enabled(), "{} is disabled in Choro", kind.label());
         let previous_tab = self.active_tab.get(&project).copied();
         let id = self.spawn(project, cwd, SharedString::from(title), Some(command), cx)?;
         match previous_tab {

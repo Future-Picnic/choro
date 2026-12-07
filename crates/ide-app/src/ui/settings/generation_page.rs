@@ -48,8 +48,10 @@ impl SettingsView {
                     .on_click(move |_, _, cx| workspace.update(cx, |state, cx| state.refresh_model_catalog(true, cx)))))
             .children(statuses.into_iter().map(|status| div().text_size(crate::ui::design::text_ui())
                 .text_color(crate::ui::design::t3(cx)).child(status)))
-            .child(div().text_size(crate::ui::design::text_ui()).text_color(crate::ui::design::t3(cx))
-                .child("Google models marked ‘Access unverified’ are published models that this connection has not reported. Google controls access through your plan and sign-in."))
+            .when(AgentKind::Gemini.is_enabled(), |card| {
+                card.child(div().text_size(crate::ui::design::text_ui()).text_color(crate::ui::design::t3(cx))
+                    .child("Google models marked ‘Access unverified’ are published models that this connection has not reported. Google controls access through your plan and sign-in."))
+            })
             .into_any_element()
     }
 
@@ -530,11 +532,15 @@ impl SettingsView {
                                             div()
                                                 .text_size(crate::ui::design::text_body())
                                                 .text_color(crate::ui::design::t3(cx))
-                                                .child(format!(
-                                                    "Commit messages, PR titles and bodies, Riff instructions — fast one-shot calls, not chat agents. Currently {} · {}.",
-                                                    generation_agent.provider.label(),
-                                                    generation_agent.model_label()
-                                                )),
+                                                .child(if generation_agent.provider.is_enabled() {
+                                                    format!(
+                                                        "Commit messages, PR titles and bodies, Riff instructions — fast one-shot calls, not chat agents. Currently {} · {}.",
+                                                        generation_agent.provider.label(),
+                                                        generation_agent.model_label()
+                                                    )
+                                                } else {
+                                                    "Choose a provider to generate commit messages, PR titles and bodies, and Riff instructions.".into()
+                                                }),
                                         )
                                         .child(row_label("Provider"))
                                         .child(h_flex().w_full().gap_2().flex_wrap().children(provider_buttons))

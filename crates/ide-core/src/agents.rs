@@ -24,6 +24,9 @@ const MAX_CHATS: usize = 50;
 
 const AGENTS_SCHEMA_VERSION: u32 = 1;
 
+// Set to true to reactivate the Google Gemini integration.
+const GEMINI_ENABLED: bool = false;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentKind {
@@ -37,7 +40,11 @@ impl AgentKind {
     pub const ALL: [Self; 4] = [Self::Codex, Self::Claude, Self::OpenCode, Self::Gemini];
 
     pub const fn is_visible_in_picker(self) -> bool {
-        true
+        self.is_enabled()
+    }
+
+    pub const fn is_enabled(self) -> bool {
+        GEMINI_ENABLED || !matches!(self, Self::Gemini)
     }
 
     pub fn label(&self) -> &'static str {

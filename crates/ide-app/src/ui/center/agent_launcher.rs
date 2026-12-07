@@ -474,6 +474,11 @@ impl CenterArea {
                 return;
             }
         }
+        if !composer.provider.is_enabled() {
+            composer.error = Some("Choose an available provider before starting.".into());
+            cx.notify();
+            return;
+        }
         let submission_command = composer.selected_command.clone();
         let raw_doc = composer_mentions_submission_text(&draft, &selected_mentions, &projects);
         let raw_doc = agent_chat_submission_text(

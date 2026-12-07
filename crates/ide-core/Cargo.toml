@@ -9,6 +9,7 @@ app-update-bridge = []
 
 [dependencies]
 anyhow = { workspace = true }
+async-channel = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 json5 = "1"

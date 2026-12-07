@@ -129,6 +129,7 @@ impl SubscriptionUsageState {
                 AgentKind::OpenCode,
             ]
             .into_iter()
+            .filter(|provider| provider.is_enabled())
             .filter(|provider| match provider {
                 AgentKind::Claude => find_agent_cli_executable("claude").is_some(),
                 AgentKind::Codex => find_agent_cli_executable("codex").is_some(),

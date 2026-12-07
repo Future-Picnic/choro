@@ -7,7 +7,7 @@ pub(crate) mod catalog;
 const SIGN_IN_HELP: &str = "Start a Gemini chat in Choro and approve Sign in with Google using the account linked to your Google AI subscription.";
 
 pub(crate) fn provider_available() -> bool {
-    google_runtime::cached_executable().is_some()
+    AgentKind::Gemini.is_enabled() && google_runtime::cached_executable().is_some()
 }
 
 pub(super) fn spawn_gemini_acp(
@@ -75,6 +75,7 @@ fn start_runtime(
     events: EventSender,
     shutdown: Arc<AtomicBool>,
 ) -> anyhow::Result<GeminiRuntime> {
+    anyhow::ensure!(AgentKind::Gemini.is_enabled(), "Gemini is disabled in Choro");
     let reviewing = agent.review_run_id.is_some();
     let executable = if reviewing {
         google_runtime::cached_executable().context("Start a Gemini coding session to initialize its provider, then retry Review")?
