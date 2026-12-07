@@ -1080,7 +1080,7 @@ mod tests {
         use gpui::AppContext;
         let entity = cx.new(|_| AgentChatState::new());
         entity.update(cx, |state, cx| {
-            for provider in [AgentKind::Codex, AgentKind::Claude, AgentKind::Gemini, AgentKind::OpenCode] {
+            for provider in AgentKind::ALL {
                 let model = AgentModel::default_for(provider);
                 let mut agent = AgentRecord::new(
                     ide_core::ProjectId(Uuid::new_v4()),
@@ -1095,7 +1095,17 @@ mod tests {
                 agent.runtime = AgentRuntimeKind::Chat;
                 let id = agent.id;
                 let error = state.start_review(agent, String::new(), cx).unwrap_err();
-                assert!(error.to_string().contains("Conversation is unavailable"), "{provider:?}: {error:#}");
+                if provider.is_enabled() {
+                    assert!(
+                        error.to_string().contains("Conversation is unavailable"),
+                        "{provider:?}: {error:#}"
+                    );
+                } else {
+                    assert_eq!(
+                        error.to_string(),
+                        format!("{} is disabled in Choro", provider.label())
+                    );
+                }
                 assert!(state.review_run(id).is_none());
                 assert!(state.sessions.is_empty());
             }
