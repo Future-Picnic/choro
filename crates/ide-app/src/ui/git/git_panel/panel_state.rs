@@ -508,6 +508,7 @@ impl GitPanel {
                             url: Some(url),
                         };
                         let generation_agent = panel.workspace.read(cx).generation_agent.clone();
+                        let ai_enabled = generation_agent.provider.is_enabled();
                         let base_branch_query =
                             cx.new(|cx| InputState::new(window, cx).placeholder("Search branch…"));
                         let dialog = cx.new(|cx| {
@@ -528,7 +529,7 @@ impl GitPanel {
                                 base_branch_options: base_branch_options.clone(),
                                 base_branch_expanded: true,
                                 base_branch_query: base_branch_query.clone(),
-                                ai_enabled: true,
+                                ai_enabled,
                                 generating: false,
                                 error: None,
                             }

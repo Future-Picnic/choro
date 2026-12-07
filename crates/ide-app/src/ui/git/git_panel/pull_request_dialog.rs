@@ -425,10 +425,14 @@ impl Render for PullRequestDialog {
                                 div()
                                     .text_size(crate::ui::design::text_ui())
                                     .text_color(crate::ui::design::t3(cx))
-                                    .child(format!(
-                                        "Uses {} to fill the GitHub title and body.",
-                                        self.generation_agent.provider.label()
-                                    )),
+                                    .child(if self.generation_agent.provider.is_enabled() {
+                                        format!(
+                                            "Uses {} to fill the GitHub title and body.",
+                                            self.generation_agent.provider.label()
+                                        )
+                                    } else {
+                                        "Choose a provider in Quick generation settings to enable this.".into()
+                                    }),
                             ),
                     )
                     .child(
@@ -437,7 +441,7 @@ impl Render for PullRequestDialog {
                             .small()
                             .checked(self.ai_enabled)
                             .label(if self.ai_enabled { "On" } else { "Off" })
-                            .disabled(self.generating)
+                            .disabled(self.generating || !self.generation_agent.provider.is_enabled())
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                 this.ai_enabled = *checked;
                                 this.error = None;

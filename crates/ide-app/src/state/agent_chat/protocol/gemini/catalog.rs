@@ -110,7 +110,7 @@ pub(super) fn parse_models(session: &Value) -> anyhow::Result<Vec<GeminiModel>> 
 
 pub(crate) fn discover(root: &Path) -> anyhow::Result<Option<Vec<GeminiModel>>> {
     // Opening a picker must never install software or open a sign-in browser.
-    if google_runtime::cached_executable().is_none() { return Ok(None); }
+    if !provider_available() { return Ok(None); }
     let agent = AgentRecord::new(
         ide_core::ProjectId(uuid::Uuid::new_v4()), root.into(), "Model discovery", "",
         AgentKind::Gemini, AgentModel::GeminiDefault, AgentEffort::Medium,

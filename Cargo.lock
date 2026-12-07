@@ -4952,6 +4952,7 @@ version = "0.1.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
+ "async-channel 2.5.0",
  "dirs 5.0.1",
  "git2 0.21.0",
  "ignore",

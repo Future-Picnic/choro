@@ -364,6 +364,11 @@ impl AgentChatState {
         supplementary_guidance: String,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        ensure!(
+            agent.provider.is_enabled(),
+            "{} is disabled in Choro",
+            agent.provider.label()
+        );
         ensure!(!self.review_startup_pending,"Saved review recovery is not complete; keep writing and retry Review after recovery finishes");
         ensure!(
             !self.review_blocks_writing(agent.id),

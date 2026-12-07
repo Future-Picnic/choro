@@ -211,6 +211,9 @@ impl ModelCatalog {
     }
 
     pub fn status(&self, provider: AgentKind, path: &Path) -> Option<String> {
+        if !provider.is_enabled() {
+            return None;
+        }
         let project = self.projects.get(path)?;
         match provider {
             AgentKind::Gemini if project.gemini.loading => Some("Refreshing Gemini models…".into()),
@@ -264,7 +267,13 @@ impl Workspace {
     ) {
         let mut started = false;
         let project = self.model_catalog.projects.entry(path.clone()).or_default();
-        if !project.gemini.loading && (force || project.gemini.refreshed_at.is_none_or(|at| at.elapsed() > std::time::Duration::from_secs(30))) {
+        if AgentKind::Gemini.is_enabled()
+            && !project.gemini.loading
+            && (force
+                || project.gemini.refreshed_at.is_none_or(|at| {
+                    at.elapsed() > std::time::Duration::from_secs(30)
+                }))
+        {
             started = true;
             project.gemini.loading = true;
             project.gemini.error = None;
@@ -393,6 +402,13 @@ mod tests {
             id: "future-google".into(), name: "Future Google".into(), reported: true,
         }];
         let choices = catalog.choices(AgentKind::Gemini, path);
+        if !AgentKind::Gemini.is_enabled() {
+            assert!(choices.is_empty());
+            assert!(catalog.gemini_model(path, "future-google").is_none());
+            catalog.projects.get_mut(path).unwrap().gemini.error = Some("Offline".into());
+            assert!(catalog.status(AgentKind::Gemini, path).is_none());
+            return;
+        }
         let future = choices.iter().find(|choice| choice.selection().model_cli_value() == Some("future-google")).unwrap();
         assert_eq!(future.selection().normalized().model_cli_value(), Some("future-google"));
         let other = catalog.choices(AgentKind::Gemini, Path::new("/other"));
@@ -410,7 +426,12 @@ mod tests {
     fn published_google_choices_keep_saved_identity_when_live_access_changes() {
         let path = Path::new("/google-project");
         let mut catalog = ModelCatalog::default();
-        let before = catalog.choices(AgentKind::Gemini, path).into_iter()
+        let choices = catalog.choices(AgentKind::Gemini, path);
+        if !AgentKind::Gemini.is_enabled() {
+            assert!(choices.is_empty());
+            return;
+        }
+        let before = choices.into_iter()
             .find(|choice| choice.selection().model_cli_value() == Some("gemini-4-neon-high")).unwrap();
         assert!(before.menu_label().contains("Access unverified"));
         let saved: GenerationAgent = serde_json::from_str(&serde_json::to_string(&before.selection()).unwrap()).unwrap();
@@ -458,7 +479,10 @@ mod tests {
                 .len(),
             1
         );
-        assert!(catalog.choices(AgentKind::Gemini, path).iter().any(|choice| choice.selection().model_cli_value() == Some("gemini-4-neon-high")));
+        assert_eq!(
+            catalog.choices(AgentKind::Gemini, path).iter().any(|choice| choice.selection().model_cli_value() == Some("gemini-4-neon-high")),
+            AgentKind::Gemini.is_enabled()
+        );
         assert!(choices[0].efforts().is_empty());
     }
 

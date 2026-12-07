@@ -316,7 +316,9 @@ pub(super) fn detect_provider_connection_statuses() -> ProviderConnectionStatuse
         })
         .unwrap_or(ProviderConnectionStatus::NotInstalled);
 
-    let gemini = if crate::state::agent_chat::protocol::gemini::provider_available() {
+    let gemini = if !ide_core::AgentKind::Gemini.is_enabled() {
+        ProviderConnectionStatus::Unavailable
+    } else if crate::state::agent_chat::protocol::gemini::provider_available() {
         ProviderConnectionStatus::Ready
     } else {
         // Choro prepares the official Google provider on first use, then

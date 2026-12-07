@@ -318,6 +318,10 @@ fn run_streamed_generation_with_images(
     images: &[PathBuf],
     timeout: Duration,
 ) -> anyhow::Result<String> {
+    anyhow::ensure!(
+        generation_agent.provider.is_enabled(),
+        "Choose an available provider in Quick generation settings."
+    );
     // Generation prompts already contain every diff and metadata field the
     // model needs. Running from an empty disposable directory ensures that a
     // provider cannot mutate the user's repository, even if its local defaults
@@ -392,6 +396,10 @@ pub(crate) fn run_quick_ask_generation_with_images(
     images: &[PathBuf],
     timeout: Duration,
 ) -> anyhow::Result<String> {
+    anyhow::ensure!(
+        generation_agent.provider.is_enabled(),
+        "Choose an available model for Quick Ask."
+    );
     let sandbox = project_root
         .is_none()
         .then(|| {

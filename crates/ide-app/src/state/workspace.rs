@@ -12,7 +12,9 @@ use ide_core::config::{
     VerificationMode, VoiceSettings,
 };
 use ide_core::local_store::LocalStore;
-use ide_core::{GitWorkflow, GitWorkflowRun, Project, ProjectId, ProjectSection, ProjectSectionId};
+use ide_core::{
+    AgentKind, GitWorkflow, GitWorkflowRun, Project, ProjectId, ProjectSection, ProjectSectionId,
+};
 use uuid::Uuid;
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -498,7 +500,7 @@ impl Workspace {
     /// What a fresh agent composer opens with. Configs from before the split
     /// fall back to the generation agent, which used to double as this.
     pub fn new_agent_defaults(&self) -> NewAgentDefaults {
-        self.stored_new_agent_defaults.clone().unwrap_or_else(|| {
+        let defaults = self.stored_new_agent_defaults.clone().unwrap_or_else(|| {
             let generation = &self.generation_agent;
             NewAgentDefaults {
                 provider: generation.provider,
@@ -507,7 +509,12 @@ impl Workspace {
                 external_model_id: generation.external_model_id.clone(),
                 external_model_label: generation.external_model_label.clone(),
             }
-        })
+        });
+        if defaults.provider.is_enabled() {
+            defaults
+        } else {
+            NewAgentDefaults::for_provider(AgentKind::Codex)
+        }
     }
 
     pub fn set_new_agent_defaults(&mut self, defaults: NewAgentDefaults, cx: &mut Context<Self>) {

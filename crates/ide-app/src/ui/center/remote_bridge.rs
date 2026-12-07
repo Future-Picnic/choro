@@ -465,6 +465,9 @@ impl CenterArea {
                         .agent(agent_id)
                         .cloned()
                         .ok_or_else(|| RemoteError::not_found("agent not found"))?;
+                    if !agent.provider.is_enabled() {
+                        return Err(RemoteError::bad_request("This agent's provider is disabled"));
+                    }
                     let mut selected_external = None;
                     let mut selected_codex = None;
                     let mut selected_gemini = None;
@@ -1747,6 +1750,9 @@ impl CenterArea {
             .map(|value| parse_wire_value::<AgentKind>(value, "provider"))
             .transpose()?
             .unwrap_or(defaults.provider);
+        if !provider.is_enabled() {
+            return Err(RemoteError::bad_request("This provider is disabled"));
+        }
         let external_model = if provider == AgentKind::OpenCode {
             let requested = request
                 .model

@@ -476,6 +476,11 @@ pub(super) fn spawn_chat_backend_after_stop(
     ChatBackendController,
     async_channel::Receiver<ChatBackendEvent>,
 )> {
+    anyhow::ensure!(
+        agent.provider.is_enabled(),
+        "{} is disabled in Choro",
+        agent.provider.label()
+    );
     anyhow::ensure!(!agent.delegation.as_ref().is_some_and(|b| b.is_legacy_child()), ide_core::delegation::LEGACY_CLOSED);
     if let Some(run_id) = agent.review_run_id {
         anyhow::ensure!(agent.chat_session_id.is_none() && agent.cli_session_id.is_none() && agent.delegation.is_none() && agent.studio_context.is_none() && agent.design_context.is_none(), "Reviewer must have a fresh isolated role and session");

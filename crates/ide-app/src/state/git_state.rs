@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use gpui::{AppContext, Context, Entity};
+use gpui::{AppContext, Context, Entity, Task};
 use ide_core::git::{CommitInfo, GitSnapshot};
 use ide_core::{GitWatcher, Project, ProjectId, WorktreeWatcher};
 
 use crate::state::{Workspace, WorkspaceEvent};
+
+mod refresh_slots;
 
 /// Live git data for one project, refreshed in the background and on
 /// `.git` changes (branch switch, commit, stage — even from outside the app).
@@ -82,27 +84,7 @@ impl GitState {
 
         match GitWatcher::new(&self.repo_path) {
             Ok((watcher, ticks)) => {
-                // Bridge the blocking receiver to the entity: each tick
-                // triggers a refresh on the UI thread.
-                cx.spawn(async move |this, cx| {
-                    let mut ticks = ticks;
-                    loop {
-                        let next = cx
-                            .background_executor()
-                            .spawn(async move { ticks.recv().map(move |_| ticks) })
-                            .await;
-                        match next {
-                            Ok(returned) => {
-                                ticks = returned;
-                                if this.update(cx, |state, cx| state.refresh(cx)).is_err() {
-                                    break;
-                                }
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                })
-                .detach();
+                Self::refresh_on_ticks(ticks, cx);
                 self._watcher = Some(watcher);
             }
             Err(error) => {
@@ -118,25 +100,7 @@ impl GitState {
 
         match WorktreeWatcher::new(&self.repo_path) {
             Ok((watcher, ticks)) => {
-                cx.spawn(async move |this, cx| {
-                    let mut ticks = ticks;
-                    loop {
-                        let next = cx
-                            .background_executor()
-                            .spawn(async move { ticks.recv().map(move |_| ticks) })
-                            .await;
-                        match next {
-                            Ok(returned) => {
-                                ticks = returned;
-                                if this.update(cx, |state, cx| state.refresh(cx)).is_err() {
-                                    break;
-                                }
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                })
-                .detach();
+                Self::refresh_on_ticks(ticks, cx);
                 self._worktree_watcher = Some(watcher);
             }
             Err(error) => {
@@ -146,6 +110,19 @@ impl GitState {
                 );
             }
         }
+    }
+
+    /// Each watcher tick triggers a refresh on the UI thread. Waiting for one
+    /// suspends the task, so an idle watcher holds no executor thread.
+    fn refresh_on_ticks(ticks: async_channel::Receiver<()>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            while ticks.recv().await.is_ok() {
+                if this.update(cx, |state, cx| state.refresh(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn branch_label(&self) -> Option<String> {
@@ -574,10 +551,13 @@ impl GitState {
         }
         self.is_refreshing = true;
         let path = self.repo_path.clone();
+        let slot = refresh_slots::acquire(cx);
         cx.spawn(async move |this, cx| {
+            let slot = slot.await;
             let result = cx
                 .background_executor()
                 .spawn(async move {
+                    let _slot = slot;
                     let _git_permit = ide_core::git::BackgroundGitPermit::acquire();
                     let snapshot = ide_core::git::read_snapshot(&path);
                     let history = ide_core::git::list_commits(&path, 100).unwrap_or_default();
@@ -709,6 +689,10 @@ pub struct GitStates {
 struct ActiveWorktreeWatcher {
     project_id: ProjectId,
     repo_path: PathBuf,
+    /// Cancelled with the watcher. Its filesystem stream is shared with agent
+    /// change tracking and can outlive this project being active, so the ticks
+    /// channel closing is not enough to end the task.
+    _refresh_on_ticks: Task<()>,
     _watcher: WorktreeWatcher,
 }
 
@@ -940,43 +924,28 @@ impl GitStates {
 
         match WorktreeWatcher::new(&repo_path) {
             Ok((watcher, ticks)) => {
-                cx.spawn(async move |this, cx| {
-                    let mut ticks = ticks;
-                    loop {
-                        let next = cx
-                            .background_executor()
-                            .spawn(async move { ticks.recv().map(move |_| ticks) })
-                            .await;
-                        match next {
-                            Ok(returned) => {
-                                ticks = returned;
-                                if this
-                                    .update(cx, |states, cx| {
-                                        if states
-                                            .active_worktree
-                                            .as_ref()
-                                            .is_some_and(|watcher| watcher.project_id == project_id)
-                                        {
-                                            if let Some(state) = states.get(project_id) {
-                                                state.update(cx, |state, cx| state.refresh(cx));
-                                            }
-                                        }
-                                    })
-                                    .is_err()
-                                {
-                                    break;
-                                }
+                let refresh_on_ticks = cx.spawn(async move |this, cx| {
+                    while ticks.recv().await.is_ok() {
+                        let refreshed = this.update(cx, |states, cx| {
+                            if let Some(state) = states.get(project_id) {
+                                state.update(cx, |state, cx| state.refresh(cx));
                             }
-                            Err(_) => break,
+                        });
+                        if refreshed.is_err() {
+                            break;
                         }
                     }
-                })
-                .detach();
+                });
                 self.active_worktree = Some(ActiveWorktreeWatcher {
                     project_id,
                     repo_path,
+                    _refresh_on_ticks: refresh_on_ticks,
                     _watcher: watcher,
                 });
+                // Catch up on edits made while this worktree was not watched.
+                if let Some(state) = self.get(project_id) {
+                    state.update(cx, |state, cx| state.refresh(cx));
+                }
             }
             Err(error) => {
                 eprintln!("worktree watcher failed for {:?}: {error:#}", repo_path);

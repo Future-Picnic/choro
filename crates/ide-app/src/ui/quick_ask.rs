@@ -502,20 +502,26 @@ impl QuickAskPanel {
 
     fn render_model_control(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.quick_ask.read(cx).agent().clone();
-        let label = selected.model_label().to_string();
         let provider = selected.provider;
+        let enabled = provider.is_enabled();
+        let label = if enabled { selected.model_label() } else { "Choose model" };
+        let tooltip = if enabled {
+            format!("{} · {label}", provider.label())
+        } else {
+            "Choose an available model for Quick Ask".into()
+        };
         let view = cx.entity().clone();
         crate::ui::style::composer_chip(
             "quick-ask-model",
-            SharedString::from(label.clone()),
-            Some(
+            SharedString::from(label.to_string()),
+            enabled.then(|| {
                 provider_brand_icon(provider)
                     .size(crate::ui::design::icon_sm())
-                    .into_any_element(),
-            ),
+                    .into_any_element()
+            }),
             cx,
         )
-        .tooltip(format!("{} · {}", provider.label(), label))
+        .tooltip(tooltip)
         .dropdown_menu(move |mut menu, window, cx| {
             let workspace = view.read(cx).workspace.clone();
             menu = crate::ui::model_favorites::configure_model_menu(menu);
